@@ -28,3 +28,8 @@ Hosted CI passed all three jobs on the hardening branch. The original run failed
 ## Security audits
 
 The full npm audit and pip-audit reported zero known vulnerabilities after remediation. See SECURITY_FINDINGS.md for advisory scope and open risks.
+# AI ingestion follow-up
+
+The Business Intelligence service suite was rerun after adding `/v1/rag/ingest/prepare`: **8 passed**. The three new cases cover deterministic retry output and tenant metadata, duplicate-source suppression with partial errors and cursor resume, and bounded batch validation. One upstream Starlette/httpx deprecation warning remains.
+
+The endpoint produces persistence-ready data only. Express remains the system of record; callers must commit chunks and the returned cursor together for durable resume. No claim of durable pipeline checkpointing is made.
