@@ -13,7 +13,6 @@ services:
       - "${POSTGRES_PORT:-5438}:5432"
     volumes:
       - enterprisex_pg_data:/var/lib/postgresql/data
-      - ./packages/database/prisma/constraints.sql:/opt/constraints.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-enterprisex} -d ${POSTGRES_DB:-enterprisex_db}"]
       interval: 5s
@@ -58,9 +57,7 @@ services:
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-enterprisex}:${POSTGRES_PASSWORD:-enterprisex_dev_change_me}@postgres:5432/${POSTGRES_DB:-enterprisex_db}?schema=public
     command: >
-      sh -c "npx --workspace=@enterprisex/database prisma db push --skip-generate
-      && npx --workspace=@enterprisex/database prisma db execute --file /app/packages/database/prisma/constraints.sql --schema /app/packages/database/prisma/schema.prisma
-      && npx --workspace=@enterprisex/database tsx prisma/seed.ts"
+      sh -c "npm run db:migrate && npm run db:seed"
     networks:
       - enterprisex_net
     restart: "no"
@@ -130,6 +127,7 @@ services:
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-change_me_access_secret_min_32_characters_long_0001}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-change_me_refresh_secret_min_32_characters_long_0002}
       COOKIE_SECURE: "false"
+      PUBLIC_DEMO_LOGIN: "true"
     ports:
       - "${API_PORT:-4080}:4080"
     healthcheck:

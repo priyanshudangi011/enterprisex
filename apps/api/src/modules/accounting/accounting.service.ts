@@ -215,6 +215,7 @@ export async function reversePostedJournal(
   actorRole: string
 ) {
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "JournalEntry" WHERE id = ${journalId}::uuid AND "organizationId" = ${organizationId}::uuid FOR UPDATE`;
     const original = await tx.journalEntry.findFirst({
       where: { id: journalId, organizationId },
       include: { lines: { include: { account: true } } },

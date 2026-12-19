@@ -12,79 +12,94 @@ const POLL_INTERVAL_MS = Number(process.env.WORKER_POLL_MS || 5000);
 let stopping = false;
 
 async function processOutboxBatch() {
-  const events = await prisma.outboxEvent.findMany({
-    where: {
-      status: { in: [OutboxStatus.PENDING, OutboxStatus.FAILED] },
-      scheduledAt: { lte: new Date() },
-      attempts: { lt: 5 },
-    },
-    orderBy: { createdAt: 'asc' },
-    take: 20,
-  });
+  const events = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "OutboxEvent"
+    WHERE status IN ('PENDING', 'FAILED')
+      AND "scheduledAt" <= NOW() AND attempts < "maxAttempts"
+    ORDER BY "scheduledAt", "createdAt"
+    LIMIT 20
+  `;
 
-  for (const ev of events) {
-    // Atomic claim to avoid duplicate processing across restarts/replicas
-    const claimed = await prisma.outboxEvent.updateMany({
-      where: { id: ev.id, status: ev.status },
-      data: { status: OutboxStatus.PROCESSING, attempts: { increment: 1 } },
-    });
-    if (claimed.count === 0) continue;
-
-    const jobExec = await prisma.jobExecution.create({
-      data: {
-        organizationId: ev.organizationId,
-        queueName: 'enterprisex-outbox',
-        jobName: ev.eventType,
-        status: JobStatus.RUNNING,
-        attempts: ev.attempts + 1,
-        payload: ev.payload as object,
-        startedAt: new Date(),
-      },
-    });
-
+  for (const { id } of events) {
+    let claimedAttempt: number | undefined;
     try {
-      // Simulate sandbox notification / integration dispatch
-      if (ev.eventType === 'APPROVAL_REQUESTED') {
-        await prisma.integrationEvent.create({
+      await prisma.$transaction(async (tx) => {
+        const [locked] = await tx.$queryRaw<{ id: string }[]>`
+          SELECT id FROM "OutboxEvent"
+          WHERE id = ${id}::uuid AND status IN ('PENDING', 'FAILED')
+            AND "scheduledAt" <= NOW() AND attempts < "maxAttempts"
+          FOR UPDATE SKIP LOCKED
+        `;
+        if (!locked) return;
+
+        const event = await tx.outboxEvent.findUniqueOrThrow({ where: { id } });
+        const attempt = event.attempts + 1;
+        claimedAttempt = attempt;
+        const startedAt = new Date();
+
+        // The sandbox delivery and completion share the claim transaction.
+        // A crash before commit leaves the event eligible for another worker.
+        if (event.eventType === 'APPROVAL_REQUESTED') {
+          await tx.integrationEvent.create({
+            data: {
+              organizationId: event.organizationId,
+              adapter: 'sandbox_email',
+              direction: 'OUTBOUND',
+              status: 'DELIVERED',
+              reference: event.aggregateId,
+              isSandbox: true,
+              payload: { ...(event.payload as object), template: 'approval_reminder', outboxEventId: id },
+            },
+          });
+        }
+        await tx.jobExecution.create({
           data: {
-            organizationId: ev.organizationId,
-            adapter: 'sandbox_email',
-            direction: 'OUTBOUND',
-            status: 'DELIVERED',
-            reference: ev.aggregateId,
-            isSandbox: true,
-            payload: { template: 'approval_reminder', ...(ev.payload as object) },
+            organizationId: event.organizationId,
+            queueName: 'enterprisex-outbox',
+            jobName: event.eventType,
+            externalJobId: id,
+            status: JobStatus.COMPLETED,
+            attempts: attempt,
+            payload: event.payload as object,
+            startedAt,
+            finishedAt: new Date(),
           },
         });
-      }
-
-      await prisma.$transaction([
-        prisma.outboxEvent.update({
-          where: { id: ev.id },
-          data: { status: OutboxStatus.PUBLISHED, publishedAt: new Date(), lastError: null },
-        }),
-        prisma.jobExecution.update({
-          where: { id: jobExec.id },
-          data: { status: JobStatus.COMPLETED, finishedAt: new Date(), result: { dispatched: true } },
-        }),
-      ]);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unknown worker error';
-      const deadLetter = ev.attempts + 1 >= ev.maxAttempts;
-      await prisma.$transaction([
-        prisma.outboxEvent.update({
-          where: { id: ev.id },
+        await tx.outboxEvent.update({
+          where: { id },
+          data: { status: OutboxStatus.PUBLISHED, attempts: attempt, publishedAt: new Date(), lastError: null },
+        });
+      });
+    } catch (error) {
+      if (claimedAttempt === undefined) throw error;
+      const attempt = claimedAttempt;
+      const message = 'Sandbox outbox transaction failed';
+      await prisma.$transaction(async (tx) => {
+        const event = await tx.outboxEvent.findUniqueOrThrow({ where: { id } });
+        const deadLetter = attempt >= event.maxAttempts;
+        const retry = await tx.outboxEvent.updateMany({
+          where: { id, status: { in: [OutboxStatus.PENDING, OutboxStatus.FAILED] }, attempts: attempt - 1 },
           data: {
             status: deadLetter ? OutboxStatus.DEAD_LETTER : OutboxStatus.FAILED,
-            lastError: msg,
-            scheduledAt: new Date(Date.now() + 15000 * (ev.attempts + 1)),
+            attempts: attempt,
+            lastError: message,
+            scheduledAt: new Date(Date.now() + 15000 * attempt),
           },
-        }),
-        prisma.jobExecution.update({
-          where: { id: jobExec.id },
-          data: { status: deadLetter ? JobStatus.DEAD_LETTER : JobStatus.FAILED, errorMessage: msg, finishedAt: new Date() },
-        }),
-      ]);
+        });
+        if (retry.count === 0) return;
+        await tx.jobExecution.create({
+          data: {
+            organizationId: event.organizationId,
+            queueName: 'enterprisex-outbox',
+            jobName: event.eventType,
+            externalJobId: id,
+            status: deadLetter ? JobStatus.DEAD_LETTER : JobStatus.FAILED,
+            attempts: attempt,
+            errorMessage: message,
+            finishedAt: new Date(),
+          },
+        });
+      });
     }
   }
 }
@@ -97,22 +112,29 @@ async function expireStaleReservations() {
 
   for (const r of expired) {
     await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        SELECT id FROM "InventoryBalance"
+        WHERE "organizationId" = ${r.organizationId}::uuid
+          AND "warehouseId" = ${r.warehouseId}::uuid AND "productId" = ${r.productId}::uuid
+        FOR UPDATE
+      `;
+      const current = await tx.stockReservation.findUniqueOrThrow({ where: { id: r.id } });
       const updated = await tx.stockReservation.updateMany({
-        where: { id: r.id, status: ReservationStatus.ACTIVE },
+        where: { id: r.id, status: ReservationStatus.ACTIVE, expiresAt: { lte: new Date() } },
         data: { status: ReservationStatus.EXPIRED },
       });
       if (updated.count === 0) return;
 
-      const bal = await tx.inventoryBalance.findUnique({
-        where: { organizationId_warehouseId_productId: { organizationId: r.organizationId, warehouseId: r.warehouseId, productId: r.productId } },
+      const balance = await tx.inventoryBalance.updateMany({
+        where: {
+          organizationId: r.organizationId,
+          warehouseId: r.warehouseId,
+          productId: r.productId,
+          quantityReserved: { gte: current.quantity },
+        },
+        data: { quantityReserved: { decrement: current.quantity } },
       });
-      if (bal) {
-        const nextReserved = bal.quantityReserved.gte(r.quantity) ? bal.quantityReserved.sub(r.quantity) : 0;
-        await tx.inventoryBalance.update({
-          where: { id: bal.id },
-          data: { quantityReserved: nextReserved },
-        });
-      }
+      if (balance.count !== 1) throw new Error('Reservation balance needs reconciliation');
     });
   }
 }

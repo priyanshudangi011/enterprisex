@@ -68,6 +68,7 @@ export function createApp() {
 
   // OpenAPI & Swagger docs
   app.get('/api/v1/openapi.json', (_req, res) => res.json(openApiSpec));
+  app.get('/api/docs', (_req, res) => res.redirect('/api/docs/index.html'));
   app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
 
   // Health & readiness

@@ -4,11 +4,15 @@ WORKDIR /app
 ARG NEXT_PUBLIC_API_URL=http://localhost:4080/api/v1
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 
-COPY apps/web/package.json ./
-RUN npm install
+COPY package.json package-lock.json tsconfig.base.json ./
+COPY apps/web/package.json apps/web/
+COPY apps/api/package.json apps/api/
+COPY packages/shared/package.json packages/shared/
+COPY packages/database/package.json packages/database/
+RUN npm ci --workspace=@enterprisex/web
 
-COPY apps/web ./
-RUN npm run build
+COPY apps/web apps/web
+RUN npm run build:web
 
 FROM node:22-alpine AS runner
 WORKDIR /app
@@ -18,9 +22,9 @@ ENV HOSTNAME=0.0.0.0
 
 RUN addgroup -S enterprisex && adduser -S enterprisex -G enterprisex
 
-COPY --from=builder /app/.next/standalone ./
-COPY --from=builder /app/.next/static ./.next/static
+COPY --from=builder /app/apps/web/.next/standalone ./
+COPY --from=builder /app/apps/web/.next/static ./apps/web/.next/static
 USER enterprisex
 
 EXPOSE 3080
-CMD ["node", "server.js"]
+CMD ["node", "apps/web/server.js"]

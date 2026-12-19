@@ -278,4 +278,77 @@ describeDb('EnterpriseX PostgreSQL Integration & Capstone Proofs', () => {
     });
     await expect(reserveStockForSalesOrder(org1Id, so.id, so.createdById, 'SALES_USER')).rejects.toThrow(/Insufficient available stock/i);
   });
+
+  it('ships from its own reservation at weighted cost, posts one invoice, and collects sandbox cash', async () => {
+    const sales = await login('sales@meridian.example.com');
+    const salesAuth = `Bearer ${sales.body.data.accessToken}`;
+    const balance = await prisma.inventoryBalance.findUniqueOrThrow({
+      where: { organizationId_warehouseId_productId: { organizationId: org1Id, warehouseId: whId, productId } },
+    });
+    const created = await request(app).post('/api/v1/sales-orders').set('Authorization', salesAuth)
+      .send({ customerId, branchId, warehouseId: whId, lines: [{ productId, quantity: '2', unitPrice: '1000.00', taxRatePercent: '18' }] });
+    expect(created.status).toBe(201);
+    const order = created.body.data;
+
+    const reserve = () => request(app).post(`/api/v1/sales-orders/${order.id}/reserve`).set('Authorization', salesAuth);
+    const reservations = await Promise.all([reserve(), reserve()]);
+    expect(reservations.map((response) => response.status)).toEqual([200, 200]);
+    expect(reservations[0].body.data[0].id).toBe(reservations[1].body.data[0].id);
+
+    const shipOne = () => request(app).post('/api/v1/shipments').set('Authorization', `Bearer ${whToken}`)
+      .send({ salesOrderId: order.id, lines: [{ salesOrderLineId: order.lines[0].id, quantityShipped: '1' }] });
+    const firstShipment = await shipOne();
+    expect(firstShipment.status).toBe(201);
+    const remaining = await prisma.stockReservation.findUniqueOrThrow({ where: { id: reservations[0].body.data[0].id } });
+    expect(remaining.status).toBe('ACTIVE');
+    expect(remaining.quantity.toString()).toBe('1');
+    const secondShipment = await shipOne();
+    expect(secondShipment.status).toBe(201);
+    expect(secondShipment.body.data.journal.totalDebit).toBe(secondShipment.body.data.journal.totalCredit);
+    expect(secondShipment.body.data.shipment.totalCogs).toBe(balance.avgUnitCost.toDecimalPlaces(2).toString());
+    const after = await prisma.inventoryBalance.findUniqueOrThrow({ where: { id: balance.id } });
+    expect(after.quantityOnHand.toString()).toBe(balance.quantityOnHand.sub(2).toString());
+    expect(after.quantityReserved.toString()).toBe(balance.quantityReserved.toString());
+
+    const invoice = () => request(app).post(`/api/v1/customer-invoices/from-so/${order.id}`).set('Authorization', salesAuth);
+    const invoices = await Promise.all([invoice(), invoice()]);
+    expect(invoices.map((response) => response.status).sort()).toEqual([200, 201]);
+    expect(invoices[0].body.data.invoice.id).toBe(invoices[1].body.data.invoice.id);
+    const receivable = invoices[0].body.data.invoice;
+    const pay = () => request(app).post('/api/v1/payments').set('Authorization', `Bearer ${finToken}`)
+      .set('Idempotency-Key', `test-cash-${order.id}`)
+      .send({ direction: 'INBOUND', customerInvoiceId: receivable.id, amount: '2360.00', method: 'SANDBOX_BANK_TRANSFER' });
+    const payments = await Promise.all([pay(), pay()]);
+    expect(payments.every((response) => [200, 201].includes(response.status))).toBe(true);
+    expect(payments[0].body.data.payment.id).toBe(payments[1].body.data.payment.id);
+    expect((await prisma.customerInvoice.findUniqueOrThrow({ where: { id: receivable.id } })).paidAmount.toString()).toBe('2360');
+  });
+
+  it('compensates a posted manual journal exactly once without deleting history', async () => {
+    const [cash, equity] = await Promise.all(['1000', '3000'].map((code) =>
+      prisma.chartOfAccount.findFirstOrThrow({ where: { organizationId: org1Id, code } }),
+    ));
+    const financeAuth = `Bearer ${finToken}`;
+    const response = await request(app).post('/api/v1/accounting/journals').set('Authorization', financeAuth)
+      .send({
+        description: 'Synthetic compensation verification',
+        postImmediately: true,
+        lines: [{ accountId: cash.id, debit: '25.00' }, { accountId: equity.id, credit: '25.00' }],
+      });
+    expect(response.status).toBe(201);
+    const original = response.body.data;
+    const reverse = () => request(app).post(`/api/v1/accounting/journals/${original.id}/reverse`)
+      .set('Authorization', financeAuth).send({ reason: 'Compensation for synthetic posting' });
+    const attempts = await Promise.all([reverse(), reverse()]);
+    expect(attempts.map((result) => result.status).sort()).toEqual([201, 409]);
+    const originalAfter = await prisma.journalEntry.findUniqueOrThrow({ where: { id: original.id }, include: { lines: true } });
+    expect(originalAfter.status).toBe(JournalStatus.REVERSED);
+    const compensations = await prisma.journalEntry.findMany({ where: { reversalOfId: original.id }, include: { lines: true } });
+    expect(compensations).toHaveLength(1);
+    for (const line of originalAfter.lines) {
+      const correspondingLine = compensations[0].lines.find((item) => item.accountId === line.accountId);
+      expect(correspondingLine?.debit.toString()).toBe(line.credit.toString());
+      expect(correspondingLine?.credit.toString()).toBe(line.debit.toString());
+    }
+  });
 });

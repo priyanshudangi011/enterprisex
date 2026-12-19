@@ -31,9 +31,17 @@ function setAuthCookies(res: import('express').Response, accessToken: string, re
 }
 
 authRouter.post(
-  '/login',
+  ['/login', '/demo-login'],
   asyncHandler(async (req, res) => {
-    const parsed = LoginSchema.parse(req.body);
+    const demo = req.path === '/demo-login';
+    if (demo && (process.env.PUBLIC_DEMO_LOGIN ?? String(!env.isProd)) !== 'true') {
+      throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Synthetic evaluator sign-in is unavailable.');
+    }
+    const parsed = demo ? {
+      email: process.env.DEMO_EVALUATOR_EMAIL || 'evaluator@meridian.example.com',
+      password: process.env.DEMO_EVALUATOR_PASSWORD || 'ChangeMe_Eval2026!',
+      organizationSlug: 'meridian-industrial',
+    } : LoginSchema.parse(req.body);
     const user = await prisma.user.findUnique({
       where: { email: parsed.email },
       include: {
@@ -57,7 +65,7 @@ authRouter.post(
       ? user.memberships.find((m) => m.organization.slug === parsed.organizationSlug)
       : user.memberships.find((m) => m.isDefault) ?? user.memberships[0];
 
-    if (!membership) {
+    if (!membership || (demo && membership.role.code !== 'EVALUATOR_DEMO')) {
       throw new AppError(403, ERROR_CODES.FORBIDDEN, 'No active organization membership found.');
     }
 

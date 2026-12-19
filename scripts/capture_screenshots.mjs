@@ -5,7 +5,7 @@ import { chromium } from 'playwright';
 const OUT = path.resolve('docs/screenshots');
 fs.mkdirSync(OUT, { recursive: true });
 
-const BASE = 'http://localhost:3080';
+const BASE = (process.env.E2E_BASE_URL || 'http://localhost:3080').replace(/\/$/, '');
 const PW = process.env.SEED_DEFAULT_PASSWORD || 'EnterpriseX!2026';
 
 // Locate installed Chromium binary cleanly
@@ -31,10 +31,10 @@ async function run() {
   const check = async (name, fn) => {
     try {
       await fn();
-      report.push({ name, status: 'PASS' });
+      report.push({ name, status: 'PASS', origin: BASE });
       console.log(`PASS: ${name}`);
     } catch (err) {
-      report.push({ name, status: 'FAIL', error: err.message });
+      report.push({ name, status: 'FAIL', origin: BASE, error: err.message });
       console.error(`FAIL: ${name} -> ${err.message}`);
     }
   };

@@ -10,10 +10,63 @@ os.environ["REQUIRE_SERVICE_AUTH"] = "false"
 
 from app.agent import MCP_TOOL_SCHEMAS, plan_purchase_requisition_run
 from app.analytics import compute_aging_buckets, compute_kpi_snapshot, compute_supplier_scorecard
+from app.ingestion import EMBEDDING_VERSION, prepare_ingestion_batch
 from app.main import app
 from app.rag import authorize_and_retrieve
 
 client = TestClient(app)
+
+
+def test_ingestion_retry_is_deterministic_and_keeps_tenant_metadata():
+    source = {
+        "source_id": "policy-17",
+        "organization_id": "org-meridian",
+        "title": "Receiving policy",
+        "source_ref": "erp://policy/17",
+        "content": "  Receive   only approved purchase orders.  ",
+        "source_version": "3",
+        "allowed_roles": ["WAREHOUSE_OPERATOR"],
+        "department_id": "warehouse-west",
+    }
+    first = prepare_ingestion_batch([source])
+    retry = prepare_ingestion_batch([source])
+
+    assert first == retry
+    item = first["items"][0]
+    assert item["organization_id"] == "org-meridian"
+    assert item["embedding_version"] == EMBEDDING_VERSION
+    assert len(item["chunks"][0]["vector"]) == 32
+
+
+def test_ingestion_partial_failure_deduplicates_and_resumes():
+    valid = {
+        "source_id": "policy-18", "organization_id": "org-meridian",
+        "title": "Payment policy", "source_ref": "erp://policy/18",
+        "content": "Payment requires an approved invoice.", "source_version": "1",
+    }
+    sources = [valid, {**valid}, {**valid, "source_id": "empty", "content": "  \n "}, {"source_id": "bad"}]
+    page = prepare_ingestion_batch(sources, batch_size=3)
+    assert len(page["items"]) == 1
+    assert page["retry_source_indexes"] == [2]
+    assert page["next_cursor"] == 3 and page["has_more"] is True
+
+    resumed = prepare_ingestion_batch(sources, cursor=3, batch_size=3)
+    assert resumed["next_cursor"] is None
+    assert resumed["failures"][0]["error"] == "INVALID_SOURCE"
+
+
+def test_ingestion_api_requires_auth_and_rejects_excess_batch_size():
+    payload = {"sources": [{"source_id": "x"}], "batch_size": 51}
+    assert client.post("/v1/rag/ingest/prepare", json=payload).status_code == 422
+    valid = {
+        "sources": [{
+            "source_id": "policy-api", "organization_id": "org-api", "title": "Policy",
+            "source_ref": "erp://policy/api", "content": "Keep verified evidence.", "source_version": "1",
+        }],
+    }
+    response = client.post("/v1/rag/ingest/prepare", json=valid)
+    assert response.status_code == 200
+    assert response.json()["items"][0]["organization_id"] == "org-api"
 
 SAMPLE_DOCS = [
     {
@@ -124,6 +177,32 @@ def test_mcp_tool_allowlist_and_hitl_agent():
         budget={},
     )
     assert blocked["status"] == "BLOCKED"
+
+
+def test_provider_outage_degrades_without_interrupting_reporting(monkeypatch):
+    import httpx
+
+    async def unavailable(*args, **kwargs):
+        raise httpx.ConnectError("simulated provider outage")
+
+    monkeypatch.setenv("AI_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-test-placeholder")
+    monkeypatch.setattr(httpx.AsyncClient, "post", unavailable)
+
+    response = client.post("/v1/ai/chat", json={
+        "message": "Summarize the financial snapshot",
+        "organization_id": "org-1",
+        "role_code": "SALES_USER",
+        "documents": [],
+        "context": {},
+    })
+    assert response.status_code == 200
+    result = response.json()
+    assert result["degraded"] is True
+    assert result["is_mock"] is True
+    assert result["provider"] == "mock-deterministic"
+    assert "Unavailable for this role" in result["reply"]
+    assert client.post("/v1/analytics/kpis", json={}).status_code == 200
 
 
 def test_golden_eval_dataset():

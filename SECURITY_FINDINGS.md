@@ -1,15 +1,17 @@
-# EnterpriseX Security Findings & Remediation Log
+# EnterpriseX security findings and remediation
 
-## Scope
-Initial automated and architectural security review of EnterpriseX before public deployment.
+The original full npm audit reported 12 affected dependencies, including 2 critical, 6 high and 4 moderate findings. After upgrading Vitest to 5.1.2, Zod to 4.6.7 and Next.js to 16.5.3, and pinning patched transitive resolutions for the Prisma CLI and BullMQ, `npm audit --audit-level=high` reported zero vulnerabilities. The original moderate Vitest mocker, PostCSS and semver findings were included in the remediation. The full audit also ran in the hosted CI. A separate `npm audit --omit=dev` invocation received a registry tree error and is excluded as evidence.
 
-| ID | Category | Finding / Risk | Severity | Status | Notes |
-|---|---|---|---|---|---|
-| SEC-01 | Monetary Arithmetic | Binary floats risk penny drift in ERP ledgers | High | Mitigated | Replaced with `BigInt` (TS), `Decimal` (Python), `DECIMAL(18,2)` (PostgreSQL) |
-| SEC-02 | CSV Export | Formula injection (`=CMD`, `+`, `-`, `@`) | Medium | Mitigated | `sanitizeCsvCell` / `sanitize_csv_cell` neutralize leading formula chars |
-| SEC-03 | AI Rendering | XSS via rendered Markdown from AI/RAG | High | Mitigated | Pure React `SafeMarkdown` component (no `dangerouslySetInnerHTML`) |
-| SEC-04 | Auth Sessions | Stolen refresh token replay | High | Mitigated | SHA-256 hashed tokens + reuse detection revoking full family & session |
-| SEC-05 | Cross-Tenant RAG | Retrieval leaking another org or revoked doc | Critical | Mitigated | Pre-retrieval auth filter verified by `test_rag_cross_tenant_revocation_and_prompt_injection` |
-| SEC-06 | Agentic Safety | Autonomous approval / SQL injection via agent | Critical | Mitigated | 7-tool MCP allowlist + HITL pause verified by `test_golden_eval_dataset` |
-| SEC-07 | Dependency Audit | `npm audit --audit-level=high`: 12 advisories (4 moderate, 6 high, 2 critical) in `vitest/tinypool`, `next/postcss`, `prisma/@prisma/config`, `effect`, `deepmerge-ts`, `zod`, `bullmq/semver` | High (Dev/Transitive) | Logged / Remediation Planned | Major-version upgrades (`next@16`, `vitest@5`, `zod@4`) deferred to a dedicated migration PR after baseline submission to prevent breaking changes |
-| SEC-08 | Default Dev Secrets | `.env.example` uses placeholder secrets | High (in prod) | Documented | Must replace with CSPRNG secrets (`openssl rand -hex 32`) prior to cloud deploy |
+The identical Python requirements for both services initially resolved pytest 8.4.2. pip-audit reported CVE-2025-71176 twice under the same advisory. Both requirements now require pytest 9.0.3 or later within the 9.x line. A fresh pip-audit resolved pytest 9.2.0 and reported zero known vulnerabilities.
+
+## Application controls reviewed
+
+- PostgreSQL enforces journal balance and immutable posted lines. Service transactions use exact arithmetic. Live tests exercise denied closed-period posts, tenant isolation, duplicate invoices and rollback.
+- Payment keys are unique per tenant. The payment transaction serializes an identical key before checking available balance, and rejects a key reused with different input. HTTP cache keys bind a replay to the authenticated actor, role, route and payload.
+- Encrypted database archives authenticate before restore, and the backup scripts avoid plaintext on disk.
+- LLM inputs include only permitted module metrics and role- and department-scoped policy chunks. The external model path excludes requests flagged by the existing input guard. The agent fails closed if its planning service is unavailable. The default model is deterministic mock.
+- The read-only evaluator uses a dedicated server-side authentication entry point. Privileged synthetic role passwords and service tokens remain in deployment configuration.
+
+## Open risks
+
+The advisory scans cover resolved dependencies at the time of verification. Container base packages and all application routes require separate review. Resource-level authorization across all normal APIs and all agent operations is incomplete. The current model guard is heuristic, conversation data retention requires a policy, and hosted adversarial evaluation and independent human review remain open. Keep the public deployment limited to synthetic data and sandbox transactions.

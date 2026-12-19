@@ -1118,7 +1118,8 @@ model Payment {
   method         String           @default("SANDBOX_BANK_TRANSFER")
   reference      String?
   isSandbox      Boolean          @default(true)
-  idempotencyKey String?          @unique
+  idempotencyKey String?
+  idempotencyFingerprint String? @db.VarChar(64)
   journalEntryId String?          @db.Uuid
   recordedById   String?          @db.Uuid
   notes          String?
@@ -1132,6 +1133,7 @@ model Payment {
 
   @@unique([organizationId, number])
   @@unique([organizationId, id])
+  @@unique([organizationId, idempotencyKey])
   @@index([organizationId, direction, paidAt])
 }
 

@@ -1,38 +1,47 @@
 [
   {
     "name": "landing-page",
-    "status": "PASS"
+    "status": "PASS",
+    "origin": "https://enterprisex-project-08.onrender.com"
   },
   {
     "name": "02_procurement.png",
-    "status": "PASS"
+    "status": "PASS",
+    "origin": "https://enterprisex-project-08.onrender.com"
   },
   {
     "name": "03_warehouse.png",
-    "status": "PASS"
+    "status": "PASS",
+    "origin": "https://enterprisex-project-08.onrender.com"
   },
   {
     "name": "04_sales.png",
-    "status": "PASS"
+    "status": "PASS",
+    "origin": "https://enterprisex-project-08.onrender.com"
   },
   {
     "name": "05_finance.png",
-    "status": "PASS"
+    "status": "PASS",
+    "origin": "https://enterprisex-project-08.onrender.com"
   },
   {
     "name": "06_manager.png",
-    "status": "PASS"
+    "status": "PASS",
+    "origin": "https://enterprisex-project-08.onrender.com"
   },
   {
     "name": "07_admin.png",
-    "status": "PASS"
+    "status": "PASS",
+    "origin": "https://enterprisex-project-08.onrender.com"
   },
   {
     "name": "08_ai_assistant.png",
-    "status": "PASS"
+    "status": "PASS",
+    "origin": "https://enterprisex-project-08.onrender.com"
   },
   {
     "name": "09_mobile.png",
-    "status": "PASS"
+    "status": "PASS",
+    "origin": "https://enterprisex-project-08.onrender.com"
   }
 ]

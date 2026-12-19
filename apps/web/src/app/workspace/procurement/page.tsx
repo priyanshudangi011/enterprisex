@@ -39,6 +39,11 @@ export default function ProcurementWorkspace() {
     queryFn: () => apiFetch<Array<{ id: string; prompt: string; status: string; iterations: number; proposal?: { estimated_total?: string; recommended_vendor_name?: string; requires_human_approval?: boolean }; errorMessage?: string; checkpoints: Array<{ stepName: string }> }>>('/ai/agent/runs'),
   });
 
+  const draftReady = Boolean(
+    vendors?.length && products?.length && ctx?.departments.length && ctx.branches.length && ctx.warehouses.length
+    && Number(poForm.quantity) > 0 && Number(poForm.unitPrice) > 0
+  );
+
   const createPo = useMutation({
     mutationFn: () =>
       apiFetch('/purchase-orders', {
@@ -69,9 +74,11 @@ export default function ProcurementWorkspace() {
   });
 
   const runAgent = useMutation({
-    mutationFn: () => apiFetch('/ai/agent/runs', { method: 'POST', body: JSON.stringify({ prompt: agentPrompt }) }),
-    onSuccess: () => {
-      setMsg('Bounded PR Agent completed planning and halted at AWAITING_APPROVAL.');
+    mutationFn: () => apiFetch<{ status: string; errorMessage?: string }>('/ai/agent/runs', { method: 'POST', body: JSON.stringify({ prompt: agentPrompt }) }),
+    onSuccess: (run) => {
+      setMsg(run.status === 'AWAITING_APPROVAL'
+        ? 'Bounded PR Agent completed planning and halted at AWAITING_APPROVAL.'
+        : run.errorMessage || 'PR Agent did not produce a proposal.');
       void qc.invalidateQueries({ queryKey: ['agent-runs'] });
     },
     onError: (e: Error) => setMsg(`Agent notice: ${e.message}`),
@@ -111,17 +118,17 @@ export default function ProcurementWorkspace() {
         <div className="ex-card p-5 mb-6 space-y-4">
           <h3 className="font-semibold text-sm">Create Draft Purchase Order</h3>
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <select value={poForm.vendorId} onChange={(e) => setPoForm({ ...poForm, vendorId: e.target.value })} className="ex-input">
+            <select aria-label="Vendor" value={poForm.vendorId} onChange={(e) => setPoForm({ ...poForm, vendorId: e.target.value })} className="ex-input">
               {(vendors ?? []).map((v) => <option key={v.id} value={v.id}>{v.code} — {v.name}</option>)}
             </select>
-            <select value={poForm.productId} onChange={(e) => setPoForm({ ...poForm, productId: e.target.value })} className="ex-input">
+            <select aria-label="Product" value={poForm.productId} onChange={(e) => setPoForm({ ...poForm, productId: e.target.value })} className="ex-input">
               {(products ?? []).map((p) => <option key={p.id} value={p.id}>{p.sku} — {p.name}</option>)}
             </select>
             <input type="number" min="1" value={poForm.quantity} onChange={(e) => setPoForm({ ...poForm, quantity: e.target.value })} placeholder="Quantity" className="ex-input" />
             <input type="number" min="1" step="0.01" value={poForm.unitPrice} onChange={(e) => setPoForm({ ...poForm, unitPrice: e.target.value })} placeholder="Unit Price (INR)" className="ex-input" />
           </div>
           <div className="flex gap-2">
-            <button onClick={() => createPo.mutate()} disabled={createPo.isPending} className="ex-btn-primary">Create Draft PO</button>
+            <button onClick={() => createPo.mutate()} disabled={createPo.isPending || !draftReady} className="ex-btn-primary">Create Draft PO</button>
             <button onClick={() => setShowCreatePo(false)} className="ex-btn-secondary">Cancel</button>
           </div>
         </div>

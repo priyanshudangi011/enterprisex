@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from app.agent import MCP_TOOL_SCHEMAS, plan_purchase_requisition_run
 from app.ai_assistant import PROMPT_VERSION, generate_assistant_reply
 from app.analytics import compute_aging_buckets, compute_kpi_snapshot, compute_supplier_scorecard
+from app.ingestion import MAX_BATCH_SIZE, prepare_ingestion_batch
 from app.rag import authorize_and_retrieve, chunk_text, deterministic_embed
 
 SERVICE_TOKEN = os.getenv("SERVICE_AUTH_SECRET", "change_me_internal_service_secret_min_32_chars_0004")
@@ -55,6 +56,12 @@ class RagChunkInput(BaseModel):
     text: str
     chunk_size: int = 80
     overlap: int = 15
+
+
+class RagIngestionBatchInput(BaseModel):
+    sources: list[Any] = Field(..., min_length=1, max_length=500)
+    cursor: int = Field(default=0, ge=0)
+    batch_size: int = Field(default=20, ge=1, le=MAX_BATCH_SIZE)
 
 
 class AgentPlanInput(BaseModel):
@@ -116,6 +123,16 @@ def api_rag_chunk(req: RagChunkInput) -> dict[str, Any]:
     return {
         "chunks": [{"index": i, "content": c, "vector": deterministic_embed(c)} for i, c in enumerate(chunks)],
     }
+
+
+@app.post("/v1/rag/ingest/prepare", dependencies=[Depends(verify_service_token)])
+def api_rag_ingest_prepare(req: RagIngestionBatchInput) -> dict[str, Any]:
+    """Prepare deterministic, tenant-tagged chunks for the Express-owned store."""
+    METRICS["requests_total"] += 1
+    try:
+        return prepare_ingestion_batch(req.sources, cursor=req.cursor, batch_size=req.batch_size)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.post("/v1/rag/retrieve", dependencies=[Depends(verify_service_token)])

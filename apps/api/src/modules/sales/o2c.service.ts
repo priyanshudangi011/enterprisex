@@ -92,24 +92,35 @@ export async function createSalesOrder(
 
 export async function reserveStockForSalesOrder(organizationId: string, salesOrderId: string, actorId: string, actorRole: string, ttlHours = 24) {
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "SalesOrder" WHERE id = ${salesOrderId}::uuid AND "organizationId" = ${organizationId}::uuid FOR UPDATE`;
     const so = await tx.salesOrder.findFirst({ where: { id: salesOrderId, organizationId }, include: { lines: true } });
     if (!so) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Sales order not found.');
 
     const reservations = [];
+    const requiredByProduct = new Map<string, bigint>();
     for (const line of so.lines) {
+      const required = parseDecimalToScaled(line.quantity.toString(), 4) - parseDecimalToScaled(line.shippedQuantity.toString(), 4);
+      requiredByProduct.set(line.productId, (requiredByProduct.get(line.productId) ?? 0n) + required);
+    }
+    for (const productId of [...requiredByProduct.keys()].sort()) {
       // Lock balance row to prevent overselling under concurrent requests
       const rows = await tx.$queryRaw<Array<{ id: string; quantityOnHand: Prisma.Decimal; quantityReserved: Prisma.Decimal }>>`
         SELECT id, "quantityOnHand", "quantityReserved"
         FROM "InventoryBalance"
         WHERE "organizationId" = ${organizationId}::uuid
           AND "warehouseId" = ${so.warehouseId}::uuid
-          AND "productId" = ${line.productId}::uuid
+          AND "productId" = ${productId}::uuid
         FOR UPDATE
       `;
       const bal = rows[0];
       const onHand = bal ? parseDecimalToScaled(bal.quantityOnHand.toString(), 4) : 0n;
       const reserved = bal ? parseDecimalToScaled(bal.quantityReserved.toString(), 4) : 0n;
-      const needed = parseDecimalToScaled(line.quantity.toString(), 4) - parseDecimalToScaled(line.shippedQuantity.toString(), 4);
+      const existing = await tx.stockReservation.findMany({
+        where: { organizationId, salesOrderId, productId, status: ReservationStatus.ACTIVE },
+      });
+      const alreadyReserved = existing.reduce((sum, item) => sum + parseDecimalToScaled(item.quantity.toString(), 4), 0n);
+      const needed = requiredByProduct.get(productId)! - alreadyReserved;
+      reservations.push(...existing);
       if (needed <= 0n) continue;
 
       if (!bal || onHand - reserved < needed) {
@@ -129,7 +140,7 @@ export async function reserveStockForSalesOrder(organizationId: string, salesOrd
         data: {
           organizationId,
           warehouseId: so.warehouseId,
-          productId: line.productId,
+          productId,
           salesOrderId: so.id,
           quantity: new Prisma.Decimal(formatScaledDecimal(needed, 4)),
           status: ReservationStatus.ACTIVE,
@@ -164,6 +175,9 @@ export async function shipSalesOrderAndPostCogs(
     lines: Array<{ salesOrderLineId: string; quantityShipped: string }>;
   }
 ) {
+  if (new Set(input.lines.map((line) => line.salesOrderLineId)).size !== input.lines.length) {
+    throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'A shipment can list each order line once.');
+  }
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "SalesOrder" WHERE id = ${input.salesOrderId}::uuid AND "organizationId" = ${organizationId}::uuid FOR UPDATE`;
     const so = await tx.salesOrder.findFirst({ where: { id: input.salesOrderId, organizationId }, include: { lines: true } });
@@ -197,8 +211,17 @@ export async function shipSalesOrderAndPostCogs(
         throw new AppError(409, ERROR_CODES.INSUFFICIENT_STOCK, 'Insufficient physical stock to ship.');
       }
 
+      const orderReservations = await tx.stockReservation.findMany({
+        where: { organizationId, salesOrderId: so.id, productId: soLine.productId, status: ReservationStatus.ACTIVE },
+        orderBy: { createdAt: 'asc' },
+      });
+      const orderReserved = orderReservations.reduce((sum, item) => sum + parseDecimalToScaled(item.quantity.toString(), 4), 0n);
+      if (onHand - reserved + orderReserved < qtyShip) {
+        throw new AppError(409, ERROR_CODES.INSUFFICIENT_STOCK, 'Physical stock is reserved for another order.');
+      }
       const newOnHandStr = formatScaledDecimal(onHand - qtyShip, 4);
-      const newReserved = reserved >= qtyShip ? reserved - qtyShip : 0n;
+      const consumeReserved = orderReserved < qtyShip ? orderReserved : qtyShip;
+      const newReserved = reserved - consumeReserved;
       const avgCostStr = bal.avgUnitCost.toString();
       const lineCogs = multiplyQtyPrice(reqLine.quantityShipped, avgCostStr);
       totalCogs = addMoney(totalCogs, lineCogs);
@@ -229,10 +252,18 @@ export async function shipSalesOrderAndPostCogs(
         },
       });
 
-      await tx.stockReservation.updateMany({
-        where: { organizationId, salesOrderId: so.id, productId: soLine.productId, status: ReservationStatus.ACTIVE },
-        data: { status: ReservationStatus.CONSUMED },
-      });
+      let reservedToConsume = consumeReserved;
+      for (const reservation of orderReservations) {
+        if (reservedToConsume === 0n) break;
+        const quantity = parseDecimalToScaled(reservation.quantity.toString(), 4);
+        const consumed = quantity < reservedToConsume ? quantity : reservedToConsume;
+        await tx.stockReservation.update({
+          where: { id: reservation.id },
+          data: consumed === quantity ? { status: ReservationStatus.CONSUMED }
+            : { quantity: new Prisma.Decimal(formatScaledDecimal(quantity - consumed, 4)) },
+        });
+        reservedToConsume -= consumed;
+      }
 
       await tx.salesOrderLine.update({
         where: { id: soLine.id },
@@ -293,8 +324,21 @@ export async function shipSalesOrderAndPostCogs(
 
 export async function createCustomerInvoiceFromSO(organizationId: string, salesOrderId: string, actorId: string, actorRole: string) {
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "SalesOrder" WHERE id = ${salesOrderId}::uuid AND "organizationId" = ${organizationId}::uuid FOR UPDATE`;
     const so = await tx.salesOrder.findFirst({ where: { id: salesOrderId, organizationId }, include: { lines: true, customer: true } });
     if (!so) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Sales order not found.');
+
+    const existing = await tx.customerInvoice.findFirst({
+      where: { organizationId, salesOrderId },
+      include: { lines: true, customer: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    if (existing) {
+      const journal = existing.journalEntryId
+        ? await tx.journalEntry.findUnique({ where: { id: existing.journalEntryId }, include: { lines: true } })
+        : null;
+      return { invoice: existing, journal, replayed: true };
+    }
 
     const invoice = await tx.customerInvoice.create({
       data: {
@@ -345,7 +389,7 @@ export async function createCustomerInvoiceFromSO(organizationId: string, salesO
     });
     await tx.customerInvoice.update({ where: { id: invoice.id }, data: { journalEntryId: journal.id } });
 
-    return { invoice: { ...invoice, journalEntryId: journal.id }, journal };
+    return { invoice: { ...invoice, journalEntryId: journal.id }, journal, replayed: false };
   });
 }
 
@@ -356,6 +400,7 @@ export async function createCreditNote(
   input: { customerInvoiceId: string; amount: string; reason: string }
 ) {
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "CustomerInvoice" WHERE id = ${input.customerInvoiceId}::uuid AND "organizationId" = ${organizationId}::uuid FOR UPDATE`;
     const ci = await tx.customerInvoice.findFirst({ where: { id: input.customerInvoiceId, organizationId }, include: { customer: true } });
     if (!ci) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Customer invoice not found.');
     const creditCents = parseDecimalToScaled(input.amount, 2);

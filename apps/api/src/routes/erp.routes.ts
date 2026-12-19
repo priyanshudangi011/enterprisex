@@ -871,7 +871,7 @@ erpRouter.post(
   requirePermission('customer_invoice:write'),
   asyncHandler(async (req, res) => {
     const result = await createCustomerInvoiceFromSO(req.auth!.organizationId, String(req.params.salesOrderId), req.auth!.userId, req.auth!.role);
-    res.status(201).json({ success: true, data: result });
+    res.status(result.replayed ? 200 : 201).json({ success: true, data: result });
   })
 );
 
@@ -1261,19 +1261,51 @@ erpRouter.post(
       throw new AppError(503, ERROR_CODES.AI_DISABLED, 'AI Assistant is currently disabled by administrator kill switch. Core ERP remains fully operational.');
     }
 
+    const priorConversation = input.conversationId
+      ? await prisma.aIConversation.findFirst({
+          where: { id: input.conversationId, organizationId: auth.organizationId, userId: auth.userId },
+        })
+      : null;
+    if (input.conversationId && !priorConversation) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Conversation not found.');
+
+    const cancellation = new AbortController();
+    res.once('close', () => cancellation.abort());
+    if (res.destroyed) return;
+
     const [docs, balances, pendingPOs, reports] = await Promise.all([
       prisma.knowledgeDocument.findMany({
-        where: { organizationId: auth.organizationId, isRevoked: false, deletedAt: null },
+        where: {
+          organizationId: auth.organizationId, isRevoked: false, deletedAt: null,
+          AND: [
+            { OR: [{ allowedRoles: { isEmpty: true } }, { allowedRoles: { has: auth.role } }] },
+            { OR: [{ departmentId: null }, { departmentId: auth.departmentId }] },
+          ],
+        },
         include: { chunks: { include: { embedding: true }, take: 2 } },
         take: 25,
       }),
-      prisma.inventoryBalance.findMany({ where: { organizationId: auth.organizationId }, include: { product: { select: { reorderPoint: true } } } }),
-      prisma.purchaseOrder.count({ where: { organizationId: auth.organizationId, status: DocumentStatus.PENDING_APPROVAL } }),
-      computeFinancialReports(auth.organizationId),
+      auth.permissions.includes('inventory:read') ? prisma.inventoryBalance.findMany({
+        where: {
+          organizationId: auth.organizationId,
+          ...(auth.branchId ? { warehouse: { branchId: auth.branchId } } : {}),
+          ...(auth.allowedWarehouseIds.length ? { warehouseId: { in: auth.allowedWarehouseIds } } : {}),
+        },
+        include: { product: { select: { reorderPoint: true } } },
+      }) : null,
+      auth.permissions.includes('po:read') ? prisma.purchaseOrder.count({
+        where: {
+          organizationId: auth.organizationId, status: DocumentStatus.PENDING_APPROVAL,
+          ...(auth.branchId ? { branchId: auth.branchId } : {}),
+          ...(auth.departmentId ? { departmentId: auth.departmentId } : {}),
+          ...(auth.allowedWarehouseIds.length ? { warehouseId: { in: auth.allowedWarehouseIds } } : {}),
+        },
+      }) : null,
+      auth.permissions.includes('report:financial') ? computeFinancialReports(auth.organizationId) : null,
     ]);
 
-    const lowStockCount = balances.filter((b) => b.quantityOnHand.lte(b.product.reorderPoint)).length;
-    const invValue = balances.reduce((s, b) => addMoney(s, b.totalValue.toString()), '0.00');
+    if (cancellation.signal.aborted) return;
+    const lowStockCount = balances?.filter((b) => b.quantityOnHand.lte(b.product.reorderPoint)).length;
+    const invValue = balances?.reduce((s, b) => addMoney(s, b.totalValue.toString()), '0.00');
 
     const flatDocs = docs.flatMap((d) =>
       d.chunks.map((c) => ({
@@ -1292,10 +1324,9 @@ erpRouter.post(
     );
 
     const context = {
-      low_stock_count: lowStockCount,
-      pending_po_count: pendingPOs,
-      revenue: reports.profitAndLoss.revenue,
-      inventory_value: invValue,
+      ...(lowStockCount === undefined ? {} : { low_stock_count: lowStockCount, inventory_value: invValue }),
+      ...(pendingPOs === null ? {} : { pending_po_count: pendingPOs }),
+      ...(reports ? { revenue: reports.profitAndLoss.revenue } : {}),
     };
 
     let replyData: {
@@ -1320,10 +1351,11 @@ erpRouter.post(
         language: input.language,
         documents: flatDocs,
         context,
-      });
+      }, cancellation.signal);
     } catch {
+      if (cancellation.signal.aborted) return;
       replyData = {
-        reply: `AI microservice is temporarily unavailable. Authorized live snapshot: **${lowStockCount}** low-stock SKUs, **${pendingPOs}** pending POs, inventory valuation **₹${invValue}**.`,
+        reply: 'The AI service is temporarily unavailable. You can still use your ERP workspace and reports.',
         language: 'en',
         provider: 'api-local-fallback',
         model: 'deterministic-fallback',
@@ -1336,9 +1368,9 @@ erpRouter.post(
       };
     }
 
-    const conversation = input.conversationId
-      ? await prisma.aIConversation.findFirst({ where: { id: input.conversationId, organizationId: auth.organizationId, userId: auth.userId } })
-      : await prisma.aIConversation.create({
+    if (cancellation.signal.aborted) return;
+    const { conversation, assistantMsg } = await prisma.$transaction(async (tx) => {
+      const conversation = priorConversation ?? await tx.aIConversation.create({
           data: {
             organizationId: auth.organizationId,
             userId: auth.userId,
@@ -1347,12 +1379,10 @@ erpRouter.post(
           },
         });
 
-    if (!conversation) throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Conversation not found.');
-
-    await prisma.aIMessage.create({
+    await tx.aIMessage.create({
       data: { conversationId: conversation.id, role: 'user', content: input.message },
     });
-    const assistantMsg = await prisma.aIMessage.create({
+    const assistantMsg = await tx.aIMessage.create({
       data: {
         conversationId: conversation.id,
         role: 'assistant',
@@ -1366,7 +1396,9 @@ erpRouter.post(
       },
     });
 
-    res.json({ success: true, data: { conversationId: conversation.id, messageId: assistantMsg.id, ...replyData } });
+      return { conversation, assistantMsg };
+    });
+    if (!cancellation.signal.aborted) res.json({ success: true, data: { conversationId: conversation.id, messageId: assistantMsg.id, ...replyData } });
   })
 );
 
@@ -1404,7 +1436,7 @@ erpRouter.post(
     const input = AgentProposalRequestSchema.parse(req.body);
     const auth = req.auth!;
     const flag = await prisma.featureFlag.findFirst({ where: { organizationId: auth.organizationId, key: 'agent_pr_enabled' } });
-    if (flag && !flag.enabled) {
+    if (!env.aiEnabled || (flag && !flag.enabled)) {
       throw new AppError(503, ERROR_CODES.AI_DISABLED, 'PR Agent is disabled by administrator.');
     }
 
@@ -1449,28 +1481,25 @@ erpRouter.post(
       });
     } catch {
       plan = {
-        status: 'AWAITING_APPROVAL',
-        iterations: 3,
+        status: 'FAILED',
+        iterations: 0,
         max_iterations: 6,
-        checkpoints: [{ step: 'fallback_proposal', status: 'PAUSED' }],
-        tool_executions: [{ tool: 'propose_purchase_requisition', status: 'ALLOWED', arguments: {}, output: { fallback: true } }],
-        proposal: {
-          recommended_vendor_name: vendors[0]?.name ?? 'Synthetic Vendor',
-          estimated_total: '59000.00',
-          requires_human_approval: true,
-          justification: input.prompt,
-          lines: lowStock,
-        },
-        error_message: null,
+        checkpoints: [{ step: 'planner_unavailable', status: 'FAILED' }],
+        tool_executions: [],
+        proposal: null,
+        error_message: 'PR planning is temporarily unavailable. Procurement forms remain available.',
       };
     }
 
+    const status = plan.status === 'AWAITING_APPROVAL' && plan.proposal
+      ? AgentRunStatus.AWAITING_APPROVAL
+      : plan.status === 'BLOCKED' ? AgentRunStatus.BLOCKED : AgentRunStatus.FAILED;
     const run = await prisma.agentRun.create({
       data: {
         organizationId: auth.organizationId,
         userId: auth.userId,
         prompt: input.prompt,
-        status: plan.status === 'BLOCKED' ? AgentRunStatus.BLOCKED : AgentRunStatus.AWAITING_APPROVAL,
+        status,
         iterations: plan.iterations,
         maxIterations: plan.max_iterations,
         proposal: plan.proposal ? (plan.proposal as Prisma.InputJsonValue) : Prisma.JsonNull,
@@ -1546,7 +1575,11 @@ erpRouter.post(
   requirePermission('jobs:replay'),
   asyncHandler(async (req, res) => {
     const updated = await prisma.outboxEvent.updateMany({
-      where: { id: String(req.params.id), organizationId: req.auth!.organizationId },
+      where: {
+        id: String(req.params.id),
+        organizationId: req.auth!.organizationId,
+        status: { in: [OutboxStatus.FAILED, OutboxStatus.DEAD_LETTER] },
+      },
       data: { status: OutboxStatus.PENDING, attempts: 0, scheduledAt: new Date(), lastError: null },
     });
     res.json({ success: true, data: { replayed: updated.count > 0 } });

@@ -1,28 +1,27 @@
-# EnterpriseX Deployment Guide & Free-Tier Assessment
+# EnterpriseX deployment and free-tier capacity
 
-## Local Containerized Deployment (Docker Compose)
-Reproducible isolated stack on Project 08 ports:
-- `enterprisex-web`: `3080`
-- `enterprisex-api`: `4080`
-- `enterprisex-finance-engine`: `8081`
-- `enterprisex-bi-ai`: `8082`
-- `enterprisex-postgres`: `5438` (persistent volume `enterprisex_pg_data`)
-- `enterprisex-redis`: `6388` (persistent volume `enterprisex_redis_data`)
-- `enterprisex-worker`: durable outbox & reservation expiry processor
-- `enterprisex-migrate-seed`: one-shot schema push, SQL triggers, and idempotent seed
+Project 08 has independent local Docker resources. Start the stack from a new database with `docker compose up -d --build`. The local frontend is on 3080, Express on 4080, Python Finance on 8081, Python BI on 8082, PostgreSQL on 5438 and Redis on 6388. See [migration review](docs/MIGRATION_REVIEW.md) before using an existing schema-push database.
 
-Run:
-```bash
-cp .env.example .env
-docker compose up -d --build
-```
+## Cloud configuration
 
-## Free Cloud Deployment Considerations & Quota Notes
-- **Previous projects** (WorkSphere, MediCore, MarketSphere, EduSphere, ClientSphere, PeopleCore) already consume free-tier PostgreSQL/Redis/hosting quotas and are strictly untouched.
-- **Recommended Independent Free Topology (when quotas allow):**
-  1. Frontend (`apps/web`): Vercel Hobby / Cloudflare Pages / Render Static.
-  2. Express API (`apps/api`): Render Free Web Service or Koyeb Free (Dockerfile: `infra/docker/Dockerfile.api`).
-  3. Python Services: Can be run as two containers (`Dockerfile.finance`, `Dockerfile.bi`) or mounted together on one ASGI app to stay within free service counts.
-  4. PostgreSQL: Fresh isolated free Neon/Supabase database (never sharing previous projects).
-  5. Redis: Upstash free TLS Redis (`rediss://...`). If unavailable within free quotas, the API and Worker automatically operate in **durable PostgreSQL outbox fallback mode** without degrading core accounting correctness.
-- **Honest Status:** Cloud deployment requires interactive provider account auth/quota verification; no fake public URLs are claimed. See `SUBMISSION_TRACEABILITY_REPORT.md` for live verification status.
+The synthetic demo uses one Render Free web service in Oregon. Next.js terminates application routing behind Render HTTPS and forwards Express and two independent FastAPI processes over loopback. The same container runs the PostgreSQL outbox worker. Both Python services require a service token for protected endpoints. The publicly accessible synthetic evaluator has read-only ERP permissions. The deployment is built from the EnterpriseX governance branch and uses `infra/docker/Dockerfile.demo`. Credentials are injected through deployment configuration.
+
+The live Render deploy is `dep-dcj649ek1f9s73a7cgv0` from application commit [950e7d2](https://github.com/priyanshudangi011/enterprisex/commit/950e7d249219bdc76493e0fbdf2f372042176646). Its [hosted CI run](https://github.com/priyanshudangi011/enterprisex/actions/runs/50478546132) passed all three jobs.
+
+A dedicated PostgreSQL 16 database was provisioned on Neon Free in AWS Oregon. PostgreSQL traffic uses TLS. The existing Render Free PostgreSQL instance, Render Free Key Value instance and Upstash Free Redis database occupy their respective account slots. EnterpriseX uses the PostgreSQL outbox with Redis omitted.
+
+## Public HTTPS endpoints
+
+- [Frontend and read-only evaluator](https://enterprisex-project-08.onrender.com/)
+- [Express readiness](https://enterprisex-project-08.onrender.com/api/v1/ready) and [OpenAPI 3.1](https://enterprisex-project-08.onrender.com/api/v1/openapi.json)
+- [Swagger UI](https://enterprisex-project-08.onrender.com/api/docs/index.html)
+- [Python Finance Engine](https://enterprisex-project-08.onrender.com/services/finance/health)
+- [Python BI and AI](https://enterprisex-project-08.onrender.com/services/bi/health)
+
+Set `MIGRATION_DATABASE_URL` to the direct Neon endpoint for pending migrations. The application uses a pooled `DATABASE_URL`. Startup verifies recorded migration checksums. All three migrations are applied on Neon. An idle PgBouncer connection held Prisma's advisory lock during early redeployments. Deploys with matching migration history start without requesting another migration lock. Reconcile the idle session before a future migration if the lock persists.
+
+## Cost and limits
+
+The user confirmed 720.03 of 750 free instance hours and about 4.953 of 5 GB of outbound bandwidth remained before deployment. No payment method is on file. Current and projected December charges were $0.00. The build-minute counter was unavailable. Free Render instances can sleep after idle periods and share workspace quotas, so the demo can be unavailable during cold starts or quota exhaustion. Background work pauses while the free instance sleeps. Next.js, Express and both Python services share one compute instance.
+
+See [Render Free limits](https://render.com/docs/free), [Neon Free pricing](https://neon.com/pricing) and [Upstash Redis pricing](https://upstash.com/pricing/redis).

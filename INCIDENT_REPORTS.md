@@ -1,14 +1,15 @@
-# EnterpriseX Controlled Incident Simulations
+# EnterpriseX incident exercises
 
-All incidents below are documented runbooks and controlled test scenarios executed solely against EnterpriseX synthetic data (never affecting previous projects or production data).
+All exercises used EnterpriseX synthetic data and sandbox integrations.
 
-| ID | Scenario | Root Cause / Trigger | Containment & Automated Guard | Recovery & Preventive Verification |
-|---|---|---|---|---|
-| INC-01 | Ledger Imbalance | Attempt to post journal where `debit != credit` | Rejected by Zod, `isBalancedJournal()`, and DB `chk_je_posted_balanced` | Create balanced correction entry; verified in `test_journal_validation_balanced_and_unbalanced` and `integration.test.ts` |
-| INC-02 | Duplicate Vendor Invoice | Vendor re-submits same `invoiceNumber` | Blocked by DB `@@unique([organizationId, vendorId, invoiceNumber])` returning HTTP `409` | Only one AP payable created; verified in `integration.test.ts` Proof 2 |
-| INC-03 | Incorrect Stock Valuation / Oversell | Concurrent sales reservations exceeding on-hand stock | Prevented by `SELECT ... FOR UPDATE` row locks + DB `chk_inv_reserved_lte_onhand` | Excess reservation rejected with `409 INSUFFICIENT_STOCK`; verified in `integration.test.ts` |
-| INC-04 | Partial Purchase Workflow Crash | Simulated error mid-goods-receipt transaction | Entire Prisma transaction rolls back inventory, movements & valuation layers | Zero orphaned stock; verified in `integration.test.ts` Proof 5 |
-| INC-05 | Closed Period Posting | Attempt to post journal into `FY26-Q3` (`CLOSED`) | Blocked by API check and PostgreSQL trigger `trg_journal_closed_period` | Post into current `OPEN` period or record documented adjustment; verified in Proof 8 |
-| INC-06 | Worker Restart Mid-Outbox | Background worker killed during polling | Atomic status claim (`PENDING -> PROCESSING`) + durable `OutboxEvent` table | Restarting worker resumes unfinished jobs without duplicate dispatches; admin Replay available |
-| INC-07 | AI Provider Outage | External OpenAI-compatible endpoint times out | Bounded timeout + automatic fallback to clearly labelled deterministic mock provider | Core ERP remains 100% operational; response flags `degraded: true` |
-| INC-08 | Prompt Injection / Unsafe Tool Proposal | User asks agent to `DROP TABLE` or bypass approval | `detect_prompt_injection()` + 7-tool MCP allowlist blocks request | Status recorded as `BLOCKED` in `AgentRun`; zero critical failures in golden evals |
+| Incident | Reproduced behavior and evidence | Containment and recovery |
+|---|---|---|
+| Ledger imbalance | Python finance rejected an unbalanced journal. PostgreSQL verified all posted and reversed journals balance and blocked a new closed-period post. Two reversal requests created one compensating balanced journal and preserved the original. | Preserve ledger history. Review an authorized reversal or post a corrected journal in an open period. |
+| Duplicate vendor invoice | The real P2P suite submitted the same supplier invoice twice. PostgreSQL preserved one payable and the duplicate returned 409. | Investigate the upstream retry using vendor and invoice identifiers. Match the original payable before requesting settlement. |
+| Stock posting failure | The P2P suite injected a failure inside the goods receipt transaction after the stock update. It observed the original inventory balance and later completed a receipt under duplicate concurrent calls. | Retry the receipt using the same idempotency key after resolving the underlying failure. |
+| Unsafe stock reservation and partial shipment | The ERP rejected an oversell attempt. A valid order reserved once under concurrent calls, consumed its own reservation over two shipments and retained the remaining quantity after the first shipment. The final cost journal balanced. | Reconcile quantities and weighted cost from stock movements and ledger entries before releasing disputed stock. |
+| Concurrent settlement | Concurrent retried inbound sandbox settlement originally returned a conflict due to the balance check racing with idempotency lookup. The corrected PostgreSQL test now records one payment and both requests resolve to the same payment. | Tenant-scoped advisory locks serialize the idempotency key within the transaction. A unique index and request check preserve exact replay. |
+| Worker lost mid-delivery | The PostgreSQL worker was terminated with its sandbox delivery transaction open. With Redis omitted, state was PENDING with zero attempts after interruption. Two restarted workers produced one PUBLISHED event, one sandbox delivery and one completed execution. | The event and delivery now commit together. Before replaying historical PROCESSING events from the older implementation, check existing sandbox deliveries and reconcile the outcome. |
+| AI provider unavailable | The BI service test injected a provider connection failure, then verified the labelled degraded deterministic response and successful analytics. The Express planner records FAILED with no proposal when it cannot reach the planning service. | Keep business forms available, monitor failure outcomes and restart or reconfigure the model dependency separately. |
+
+Post-commit P2P inventory and liability compensation and a production observability drill remain partial. Ledger reversal and database transaction rollback are separate controls.
