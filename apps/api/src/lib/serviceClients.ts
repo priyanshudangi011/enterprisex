@@ -1,25 +1,21 @@
 import { env } from '../config/env.js';
 
-async function callInternal<T>(baseUrl: string, path: string, body?: unknown, method = 'POST', timeoutMs = 8000): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const resp = await fetch(`${baseUrl}${path}`, {
+async function callInternal<T>(baseUrl: string, path: string, body?: unknown, method = 'POST', timeoutMs = 8000, cancellation?: AbortSignal): Promise<T> {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = cancellation ? AbortSignal.any([cancellation, timeout]) : timeout;
+  const resp = await fetch(`${baseUrl}${path}`, {
       method,
       headers: {
         'Content-Type': 'application/json',
         'X-Service-Token': env.serviceAuthSecret,
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: controller.signal,
-    });
-    if (!resp.ok) {
-      throw new Error(`Service call ${path} failed with ${resp.status}`);
-    }
-    return (await resp.json()) as T;
-  } finally {
-    clearTimeout(timer);
+    signal,
+  });
+  if (!resp.ok) {
+    throw new Error(`Service call ${path} failed with ${resp.status}`);
   }
+  return (await resp.json()) as T;
 }
 
 export async function checkPythonHealth(baseUrl: string): Promise<{ ok: boolean; data?: unknown }> {
@@ -57,7 +53,7 @@ export const biAiClient = {
     callInternal<Record<string, unknown>>(env.biAiServiceUrl, '/v1/analytics/aging', { invoices }),
   computeSuppliers: (suppliers: Array<Record<string, unknown>>) =>
     callInternal<{ suppliers: Array<Record<string, unknown>> }>(env.biAiServiceUrl, '/v1/analytics/suppliers', { suppliers }),
-  chat: (payload: Record<string, unknown>) =>
+  chat: (payload: Record<string, unknown>, cancellation?: AbortSignal) =>
     callInternal<{
       reply: string;
       language: string;
@@ -70,7 +66,7 @@ export const biAiClient = {
       injection_warnings: string[];
       token_estimate: number;
       latency_ms: number;
-    }>(env.biAiServiceUrl, '/v1/ai/chat', payload, 'POST', 15000),
+    }>(env.biAiServiceUrl, '/v1/ai/chat', payload, 'POST', 15000, cancellation),
   agentPlan: (payload: Record<string, unknown>) =>
     callInternal<{
       status: string;

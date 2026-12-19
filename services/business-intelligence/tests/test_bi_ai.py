@@ -126,6 +126,32 @@ def test_mcp_tool_allowlist_and_hitl_agent():
     assert blocked["status"] == "BLOCKED"
 
 
+def test_provider_outage_degrades_without_interrupting_reporting(monkeypatch):
+    import httpx
+
+    async def unavailable(*args, **kwargs):
+        raise httpx.ConnectError("simulated provider outage")
+
+    monkeypatch.setenv("AI_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-test-placeholder")
+    monkeypatch.setattr(httpx.AsyncClient, "post", unavailable)
+
+    response = client.post("/v1/ai/chat", json={
+        "message": "Summarize the financial snapshot",
+        "organization_id": "org-1",
+        "role_code": "SALES_USER",
+        "documents": [],
+        "context": {},
+    })
+    assert response.status_code == 200
+    result = response.json()
+    assert result["degraded"] is True
+    assert result["is_mock"] is True
+    assert result["provider"] == "mock-deterministic"
+    assert "Unavailable for this role" in result["reply"]
+    assert client.post("/v1/analytics/kpis", json={}).status_code == 200
+
+
 def test_golden_eval_dataset():
     dataset = json.loads((Path(__file__).resolve().parent.parent / "evals" / "golden_dataset.json").read_text(encoding="utf-8"))
     passed = 0

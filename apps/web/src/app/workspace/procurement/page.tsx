@@ -69,9 +69,11 @@ export default function ProcurementWorkspace() {
   });
 
   const runAgent = useMutation({
-    mutationFn: () => apiFetch('/ai/agent/runs', { method: 'POST', body: JSON.stringify({ prompt: agentPrompt }) }),
-    onSuccess: () => {
-      setMsg('Bounded PR Agent completed planning and halted at AWAITING_APPROVAL.');
+    mutationFn: () => apiFetch<{ status: string; errorMessage?: string }>('/ai/agent/runs', { method: 'POST', body: JSON.stringify({ prompt: agentPrompt }) }),
+    onSuccess: (run) => {
+      setMsg(run.status === 'AWAITING_APPROVAL'
+        ? 'Bounded PR Agent completed planning and halted at AWAITING_APPROVAL.'
+        : run.errorMessage || 'PR Agent did not produce a proposal.');
       void qc.invalidateQueries({ queryKey: ['agent-runs'] });
     },
     onError: (e: Error) => setMsg(`Agent notice: ${e.message}`),

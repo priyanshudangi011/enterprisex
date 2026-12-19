@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Bot, Send, Sparkles, ThumbsDown, ThumbsUp, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { SafeMarkdown } from './SafeMarkdown';
@@ -29,12 +29,17 @@ export function AiAssistantDrawer({ open, onClose }: { open: boolean; onClose: (
   const [input, setInput] = useState('');
   const [conversationId, setConversationId] = useState<string | undefined>();
   const [loading, setLoading] = useState(false);
+  const activeRequest = useRef<AbortController | null>(null);
+
+  useEffect(() => () => activeRequest.current?.abort(), []);
 
   if (!open) return null;
 
   const sendMessage = async (text?: string) => {
     const msg = (text ?? input).trim();
-    if (!msg || loading) return;
+    if (!msg || activeRequest.current) return;
+    const controller = new AbortController();
+    activeRequest.current = controller;
     setInput('');
     const userMsg: ChatMsg = { id: `u-${Date.now()}`, role: 'user', content: msg };
     setMessages((prev) => [...prev, userMsg]);
@@ -49,8 +54,10 @@ export function AiAssistantDrawer({ open, onClose }: { open: boolean; onClose: (
         citations: Array<{ title?: string; source?: string; score?: number }>;
       }>('/ai/chat', {
         method: 'POST',
+        signal: controller.signal,
         body: JSON.stringify({ conversationId, message: msg, language: 'auto' }),
       });
+      if (controller.signal.aborted) return;
       setConversationId(res.conversationId);
       setMessages((prev) => [
         ...prev,
@@ -64,6 +71,7 @@ export function AiAssistantDrawer({ open, onClose }: { open: boolean; onClose: (
         },
       ]);
     } catch (err) {
+      if (controller.signal.aborted) return;
       setMessages((prev) => [
         ...prev,
         {
@@ -73,6 +81,7 @@ export function AiAssistantDrawer({ open, onClose }: { open: boolean; onClose: (
         },
       ]);
     } finally {
+      activeRequest.current = null;
       setLoading(false);
     }
   };
@@ -106,7 +115,7 @@ export function AiAssistantDrawer({ open, onClose }: { open: boolean; onClose: (
               <p className="text-[11px] text-slate-400">EN / HI / Hinglish • RBAC-scoped RAG</p>
             </div>
           </div>
-          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-navy-800" aria-label="Close AI Assistant">
+          <button onClick={() => { activeRequest.current?.abort(); onClose(); }} className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-navy-800" aria-label="Close AI Assistant">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -148,7 +157,7 @@ export function AiAssistantDrawer({ open, onClose }: { open: boolean; onClose: (
             </div>
           ))}
           {loading && (
-            <div className="flex items-center gap-2 text-xs text-slate-400">
+            <div role="status" className="flex items-center gap-2 text-xs text-slate-400">
               <Bot className="w-4 h-4 animate-pulse text-tealx-500" /> Thinking within authorized scope...
             </div>
           )}
@@ -179,9 +188,13 @@ export function AiAssistantDrawer({ open, onClose }: { open: boolean; onClose: (
             placeholder="Ask about stock, POs, invoices, policies..."
             className="ex-input flex-1"
           />
-          <button type="submit" disabled={loading || !input.trim()} className="ex-btn-primary px-3" aria-label="Send message">
-            <Send className="w-4 h-4" />
-          </button>
+          {loading ? (
+            <button type="button" onClick={() => activeRequest.current?.abort()} className="ex-btn-secondary px-3">Cancel</button>
+          ) : (
+            <button type="submit" disabled={!input.trim()} className="ex-btn-primary px-3" aria-label="Send message">
+              <Send className="w-4 h-4" />
+            </button>
+          )}
         </form>
       </div>
     </div>

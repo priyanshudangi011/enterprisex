@@ -22,13 +22,13 @@ jobs:
         working-directory: services/finance-engine
         run: |
           pip install -r requirements.txt
-          pytest -v
+          python -m pytest -v
           python -m app.cli benchmark --iterations 1000
       - name: Install & test business-intelligence & AI golden evals
         working-directory: services/business-intelligence
         run: |
           pip install -r requirements.txt
-          pytest -v
+          python -m pytest -v
 
   node-build-and-integration:
     name: Typecheck, Build, Unit & PostgreSQL Integration Tests
@@ -68,7 +68,7 @@ jobs:
         with:
           node-version: '22'
       - name: Install dependencies
-        run: npm install
+        run: npm ci
       - name: Generate Prisma client & build packages
         run: |
           npm run build:shared
@@ -77,17 +77,17 @@ jobs:
           npm run build:web
       - name: Typecheck all workspaces
         run: npm run typecheck
-      - name: Push schema, apply DB integrity triggers & seed
+      - name: Apply versioned migrations and seed a fresh PostgreSQL database
         run: |
-          npx --workspace=@enterprisex/database prisma db push --skip-generate
-          npx --workspace=@enterprisex/database prisma db execute --file prisma/constraints.sql --schema prisma/schema.prisma
+          npm run db:migrate
+          npm run db:migrate
           npm run db:seed
       - name: Run unit tests
         run: npm run test:unit
       - name: Run real PostgreSQL integration & P2P capstone proofs
         run: npm run test:integration
       - name: Audit dependencies (high/critical report)
-        run: npm audit --audit-level=high || true
+        run: npm audit --audit-level=high
 
   docker-build-verify:
     name: Verify Docker Image Builds
