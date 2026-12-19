@@ -1,9 +1,12 @@
-# Database Migration Review Guide
+# EnterpriseX migration review
 
-All changes to `packages/database/prisma/schema.prisma` or `packages/database/prisma/constraints.sql` require review under these rules:
+On a new PostgreSQL database, run `npm run db:migrate` then `npm run db:seed` for synthetic data. Migration `202612190001_initial` creates the relational schema. Migration `202612190002_integrity` adds the CHECK constraints and triggers. CI deploys migrations twice to prove the second run has no pending work.
 
-1. **Tenant Safety:** Every new tenant-owned model must include `organizationId` with appropriate indexes and composite unique keys.
-2. **Monetary Precision:** Use `@db.Decimal(18, 2)` for currency amounts and `@db.Decimal(18, 4)` for quantities/unit costs — never `Float`.
-3. **Immutability Preservation:** Do not drop or weaken `trg_journal_entry_immutable`, `trg_journal_line_immutable`, `trg_journal_closed_period`, or `chk_inv_reserved_lte_onhand`.
-4. **Zero-Downtime Preference:** Add nullable columns first, backfill idempotently, then enforce `NOT NULL`.
-5. **Seed Idempotency:** Seed updates must use `upsert` and must never overwrite existing production password hashes or configuration.
+For an existing database created with Prisma schema push:
+
+1. Take an authenticated encrypted backup, restore it into an isolated copy, and reconcile its contents.
+2. Compare that schema to the initial migration and independently verify the CHECK constraints and triggers against the integrity migration.
+3. Once verified, mark the baseline applied on the copy with `npm exec --workspace=@enterprisex/database -- prisma migrate resolve --applied 202612190001_initial`. Mark the integrity migration applied only if its full contents are present and verified. Otherwise apply it with `npm run db:migrate` on that copy.
+4. Run the integration suite before requesting an independent review of equivalent changes to the original database.
+
+Create new forward migrations for changes to applied SQL. Review tenant keys, decimal precision, protected ledger history, effects on existing rows and rollback.

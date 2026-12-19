@@ -1,243 +1,165 @@
-"""
-Generates docs/EnterpriseX_Submission_Priyanshu_Dangi.pdf using fpdf2 + real screenshots.
-Includes ONLY verified facts, actual test counts, honest deployment status, and embedded UI captures.
-"""
-
-from __future__ import annotations
-
+"""Generate the EnterpriseX submission PDF from evidence in the repository."""
 from pathlib import Path
+import re
+
 from fpdf import FPDF
 
-ROOT = Path(__file__).resolve().parent.parent
-SHOTS = ROOT / "docs" / "screenshots"
-OUT_PDF = ROOT / "docs" / "EnterpriseX_Submission_Priyanshu_Dangi.pdf"
+
+ROOT = Path(__file__).resolve().parents[1]
+DOCS = ROOT / "docs"
+SCREENSHOTS = DOCS / "screenshots"
+TARGET = DOCS / "EnterpriseX_Submission_Priyanshu_Dangi.pdf"
+REPOSITORY = "https://github.com/priyanshudangi011/enterprisex"
+PUBLIC_ORIGIN = "https://enterprisex-project-08.onrender.com"
+
+SHOTS = [
+    ("01_landing.png", "EnterpriseX landing page"),
+    ("02_procurement.png", "Procurement officer workspace"),
+    ("03_warehouse.png", "Warehouse operator workspace"),
+    ("04_sales.png", "Sales user workspace"),
+    ("05_finance.png", "Finance officer workspace"),
+    ("06_manager.png", "Department manager workspace"),
+    ("07_admin.png", "ERP administrator workspace"),
+    ("08_ai_assistant.png", "Grounded assistant with deterministic provider"),
+    ("09_mobile.png", "Mobile manager workspace"),
+]
 
 
-def clean(text: str) -> str:
-    return text.encode("latin-1", "replace").decode("latin-1")
+def printable(value: str) -> str:
+    value = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", value)
+    value = value.replace("₹", "INR ").replace("–", "-").replace("—", "-")
+    return value.replace("`", "").encode("latin-1", "replace").decode("latin-1")
 
 
-class EnterprisePdf(FPDF):
+class Report(FPDF):
     def header(self) -> None:
         if self.page_no() == 1:
             return
-        self.set_fill_color(11, 18, 32)
-        self.rect(0, 0, 210, 14, "F")
-        self.set_text_color(45, 212, 191)
+        self.set_fill_color(12, 21, 38)
+        self.rect(0, 0, self.w, 14, "F")
+        self.set_xy(14, 4)
         self.set_font("Helvetica", "B", 9)
-        self.set_xy(10, 4)
-        self.cell(100, 6, "EnterpriseX ERP  |  Project 08 Submission")
-        self.set_text_color(203, 213, 225)
-        self.set_font("Helvetica", "", 8)
-        self.cell(0, 6, "Educational & Synthetic Data Only", align="R")
+        self.set_text_color(45, 212, 191)
+        self.cell(0, 6, "ENTERPRISEX   /   PROJECT 08")
+        self.set_y(19)
 
     def footer(self) -> None:
+        if self.page_no() == 1:
+            return
         self.set_y(-12)
-        self.set_text_color(100, 116, 139)
         self.set_font("Helvetica", "", 8)
-        self.cell(0, 8, clean(f"Priyanshu Dangi  |  github.com/priyanshudangi011/enterprisex  |  Page {self.page_no()}"), align="C")
+        self.set_text_color(82, 101, 126)
+        self.cell(0, 7, f"Priyanshu Dangi   /   Orion LMS                                    {self.page_no()}", align="R")
 
-    def section(self, title: str) -> None:
+    def section_title(self, text: str) -> None:
+        self.set_font("Helvetica", "B", 19)
+        self.set_text_color(14, 95, 99)
+        self.multi_cell(0, 9, printable(text), new_x="LMARGIN", new_y="NEXT")
         self.ln(3)
-        self.set_text_color(13, 148, 136)
-        self.set_font("Helvetica", "B", 13)
-        self.cell(0, 8, clean(title), new_x="LMARGIN", new_y="NEXT")
-        self.set_draw_color(20, 184, 166)
-        self.set_line_width(0.4)
-        self.line(10, self.get_y(), 200, self.get_y())
-        self.ln(3)
-        self.set_text_color(30, 41, 59)
-        self.set_font("Helvetica", "", 9.5)
 
-    def kv(self, key: str, value: str) -> None:
-        self.set_font("Helvetica", "B", 9)
-        self.set_text_color(15, 23, 42)
-        self.cell(52, 6, clean(key))
-        self.set_font("Helvetica", "", 9)
-        self.set_text_color(51, 65, 85)
-        self.multi_cell(0, 6, clean(value), new_x="LMARGIN", new_y="NEXT")
+    def paragraph(self, text: str, *, size: float = 10, bold: bool = False) -> None:
+        self.set_font("Helvetica", "B" if bold else "", size)
+        self.set_text_color(28, 44, 65)
+        self.multi_cell(0, 4.8, printable(text), new_x="LMARGIN", new_y="NEXT")
+        self.ln(2)
+
+
+def assessment_rows() -> list[list[str]]:
+    report = (ROOT / "SUBMISSION_TRACEABILITY_REPORT.md").read_text(encoding="utf-8")
+    return [line.strip("|").split(" | ", maxsplit=3) for line in report.splitlines()
+            if re.match(r"\| \d{2} \|", line)]
+
+
+def prose_sections(filename: str) -> list[str]:
+    source = (ROOT / filename).read_text(encoding="utf-8")
+    return [line for line in source.splitlines()[1:] if line.strip() and not line.startswith("|")]
 
 
 def build() -> None:
-    pdf = EnterprisePdf()
-    pdf.set_auto_page_break(auto=True, margin=16)
-
-    # COVER PAGE
+    pdf = Report()
+    pdf.set_margins(14, 19, 14)
+    pdf.set_auto_page_break(True, 16)
+    pdf.set_title("EnterpriseX Project 08 | Submission and Verification")
+    pdf.set_author("Priyanshu Dangi")
     pdf.add_page()
-    pdf.set_fill_color(7, 13, 25)
-    pdf.rect(0, 0, 210, 297, "F")
+    pdf.set_fill_color(12, 21, 38)
+    pdf.rect(0, 0, pdf.w, pdf.h, "F")
     pdf.set_fill_color(20, 184, 166)
-    pdf.rect(0, 0, 8, 297, "F")
-
-    pdf.set_xy(22, 65)
-    pdf.set_text_color(45, 212, 191)
+    pdf.rect(0, 0, 7, pdf.h, "F")
+    pdf.set_xy(23, 65)
     pdf.set_font("Helvetica", "B", 12)
-    pdf.cell(0, 8, "PROJECT 08  |  ORION LMS SUBMISSION", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_text_color(45, 212, 191)
+    pdf.cell(0, 8, "ORION LMS   /   PROJECT 08", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_xy(23, 81)
+    pdf.set_font("Helvetica", "B", 40)
+    pdf.set_text_color(245, 250, 255)
+    pdf.cell(0, 17, "EnterpriseX", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_xy(23, 105)
+    pdf.set_font("Helvetica", "", 17)
+    pdf.multi_cell(161, 8, "Integrated Finance, Procurement,\nInventory & Sales ERP")
+    pdf.set_xy(23, 153)
+    pdf.set_font("Helvetica", "", 12)
+    pdf.multi_cell(164, 8, "Priyanshu Dangi\nSubmission and verification record\n19 December 2026")
+    pdf.set_xy(23, 218)
+    pdf.set_font("Helvetica", "", 10)
+    pdf.set_text_color(45, 212, 191)
+    pdf.cell(0, 7, "GitHub source and draft governance review", link=f"{REPOSITORY}/pull/1")
+    pdf.set_xy(23, 226)
+    pdf.cell(0, 7, "Open the public EnterpriseX demo", link=PUBLIC_ORIGIN)
+    pdf.set_xy(23, 238)
+    pdf.set_text_color(205, 215, 231)
+    pdf.cell(0, 7, "Educational implementation with synthetic data and sandbox payments.")
 
-    pdf.set_xy(22, 82)
-    pdf.set_text_color(255, 255, 255)
-    pdf.set_font("Helvetica", "B", 36)
-    pdf.cell(0, 16, "EnterpriseX", new_x="LMARGIN", new_y="NEXT")
-
-    pdf.set_xy(22, 102)
-    pdf.set_text_color(203, 213, 225)
-    pdf.set_font("Helvetica", "", 15)
-    pdf.multi_cell(165, 8, "Integrated Finance, Procurement, Inventory & Sales ERP\nwith Deterministic Decimal Engine, Persistent RAG & Bounded PR Agent")
-
-    pdf.set_xy(22, 148)
-    pdf.set_draw_color(32, 51, 84)
-    pdf.set_fill_color(15, 26, 46)
-    pdf.rect(22, 148, 165, 58, "DF")
-    meta = [
-        ("Author", "Priyanshu Dangi"),
-        ("Repository", "https://github.com/priyanshudangi011/enterprisex"),
-        ("Architecture", "Next.js 15 | Express TS | PostgreSQL 16 + Prisma | Python FastAPI | Redis 7"),
-        ("Data Classification", "100% Synthetic & Educational (No Real Payments or Certified Tax Advice)"),
-        ("Automated Tests", "27/27 Core Tests Passed + Live 6-Role Playwright Captures"),
-        ("Hosting Cost", "INR 0 / $0 (Local Docker + Free-tier eligible topology)"),
-    ]
-    y = 154
-    for k, v in meta:
-        pdf.set_xy(28, y)
-        pdf.set_text_color(45, 212, 191)
-        pdf.set_font("Helvetica", "B", 9)
-        pdf.cell(42, 7, k)
-        pdf.set_text_color(241, 245, 249)
-        pdf.set_font("Helvetica", "", 9)
-        pdf.cell(0, 7, clean(v))
-        y += 8
-
-    # PAGE 2: OVERVIEW & ARCHITECTURE
     pdf.add_page()
-    pdf.section("1. Executive Overview & Isolation Guarantees")
-    pdf.multi_cell(
-        0,
-        5.5,
-        clean(
-            "EnterpriseX is an independent, commercial-grade educational ERP monorepo created in a dedicated Desktop directory "
-            "(EnterpriseX) using isolated Project 08 ports: Web (3080), Express API (4080), Python Finance Engine (8081), "
-            "Python BI/AI Service (8082), PostgreSQL 16 (5438), Redis 7 (6388), and Docker bridge subnet 10.208.80.0/24. "
-            "No resources belonging to WorkSphere, MediCore, MarketSphere, EduSphere, ClientSphere, or PeopleCore were modified."
-        ),
-    )
-    pdf.ln(3)
-    pdf.kv("Primary Business API", "Express.js + TypeScript (/api/v1) with Swagger UI at /api/docs")
-    pdf.kv("System of Record", "PostgreSQL 16 with Prisma ORM, composite tenant FKs, CHECK constraints & triggers")
-    pdf.kv("Exact Arithmetic", "BigInt scaled minor units (TypeScript), Decimal ROUND_HALF_UP (Python), DECIMAL(18,2/4) (DB)")
-    pdf.kv("Python Services", "Finance Engine (CLI, tax, 3-way match, WAC, CSV guard) & BI/AI (analytics, RAG, PR Agent)")
-    pdf.kv("Async & Outbox", "Redis 7 + BullMQ with durable PostgreSQL Outbox fallback & admin replay")
-    pdf.kv("AI Default Provider", "Clearly labelled deterministic mock provider (zero API cost); OpenAI-compatible adapter")
-
-    pdf.section("2. Verified Automated Test Results")
-    results = [
-        ("packages/shared (Vitest)", "4 / 4 PASSED", "BigInt money, balanced journals, WAC, SoD rules"),
-        ("apps/api Unit (Vitest + Supertest)", "6 / 6 PASSED", "Health, OpenAPI 3.1, auth guard, HMAC webhook, CSV injection"),
-        ("apps/api PostgreSQL Proofs", "5 / 5 PASSED", "Concurrent GR, dup invoice, idempotent pay, rollback, triggers, O2C"),
-        ("apps/web Unit (Vitest)", "2 / 2 PASSED", "INR formatting & 6-role route mapping"),
-        ("services/finance-engine (pytest)", "6 / 6 PASSED", "Decimal, rounding, 3-way match, WAC, CSV guard, FastAPI"),
-        ("services/finance-engine Benchmark", "102,299.7 ops/s", "2,000 journal validations in 0.0196s"),
-        ("services/bi-ai + Golden Evals", "4 / 4 PASSED", "Analytics, cross-tenant RAG block, injection guard, HITL agent"),
-    ]
-    for suite, status, note in results:
-        pdf.set_font("Helvetica", "B", 8.5)
-        pdf.cell(62, 6, clean(suite), border=1)
-        pdf.set_text_color(13, 148, 136)
-        pdf.cell(32, 6, clean(status), border=1, align="C")
-        pdf.set_text_color(51, 65, 85)
-        pdf.set_font("Helvetica", "", 8.2)
-        pdf.cell(0, 6, clean(note), border=1, new_x="LMARGIN", new_y="NEXT")
-
-    pdf.section("3. Backup, Restore & Data Consistency Evidence")
-    pdf.multi_cell(
-        0,
-        5.5,
-        clean(
-            "Logical backup captured from live enterprisex-postgres container (SHA-256 verified) and restored into an isolated "
-            "verification database (enterprisex_restore_verify). Restored record verification matched 100%: "
-            "30 Vendors | 40 Customers | 100 Products | 15 Posted Journals | 0 Unbalanced Journals (totalDebit == totalCredit)."
-        ),
-    )
-
-    # PAGE 3: 15 ASSESSMENTS MATRIX
-    pdf.add_page()
-    pdf.section("4. All 15 Orion LMS Assessment Statuses (Honest Evidence-Based)")
-    assessments = [
-        ("A01", "Isolation, Monorepo, Git & Docs", "Verified", "Independent repo, isolated ports/subnet, docs & diagrams"),
-        ("A02", "PostgreSQL Relational Schema & Seed", "Verified", "50+ Prisma models, triggers, idempotent seed run twice"),
-        ("A03", "Auth, RBAC, SoD & Refresh Reuse", "Verified", "JWT, hashed rotating tokens, CSRF, admin bypass blocked"),
-        ("A04", "Express REST API, OpenAPI & Postman", "Verified", "/api/v1, Zod, pagination, idempotency, Swagger & Postman"),
-        ("A05", "Double-Entry Accounting Engine", "Verified", "Immutable journals, reversals, closed period trigger, TB/P&L/BS"),
-        ("A06", "Purchase-to-Pay (P2P) Capstone", "Verified", "Live PG proofs: concurrent GR, dup VI, idempotent pay, rollback"),
-        ("A07", "Order-to-Cash & WAC Inventory", "Verified", "Row-locked reservation, anti-oversell DB CHECK, COGS/AR"),
-        ("A08", "Python Decimal Finance Engine & CLI", "Verified", "6/6 pytest, formula injection guard, 102k ops/sec benchmark"),
-        ("A09", "FastAPI BI Analytics Service", "Verified", "KPIs, AP/AR aging, supplier scorecard, documented formulas"),
-        ("A10", "AI ERP Assistant (EN/HI/Hinglish)", "Verified", "Deterministic mock default, safe markdown, citations, feedback"),
-        ("A11", "Persistent RBAC-Scoped RAG", "Verified", "Pre-retrieval tenant/role/revocation filter, injection stripping"),
-        ("A12", "Stateful Bounded PR Agent (MCP)", "Verified", "7 typed tools, checkpoints, HITL pause, unsafe SQL blocked"),
-        ("A13", "Background Jobs, Outbox & Webhooks", "Verified", "Redis + durable PG outbox worker, replay, HMAC webhooks"),
-        ("A14", "Docker, CI/CD & Free Cloud Deploy", "Partial", "Docker PG/Redis + CI verified; free cloud URLs require quota check"),
-        ("A15", "QA, Backup/Restore, Security & PDF", "Partial", "Tests/backup/PDF done; npm audit shows dev/next advisories logged"),
-    ]
-    for code, name, st, note in assessments:
-        pdf.set_font("Helvetica", "B", 8)
-        pdf.cell(12, 6, code, border=1, align="C")
-        pdf.set_font("Helvetica", "", 8)
-        pdf.cell(62, 6, clean(name), border=1)
-        if st == "Verified":
-            pdf.set_text_color(13, 148, 136)
+    pdf.section_title("Architecture and verification")
+    pdf.paragraph("Next.js App Router serves six role dashboards. Express owns business state transitions and journals. Two FastAPI processes provide Decimal finance and business intelligence. PostgreSQL is the system of record and stores retryable outbox events.")
+    for line in prose_sections("TEST_RESULTS.md"):
+        if line.startswith("## "):
+            pdf.paragraph(line[3:], bold=True, size=11)
         else:
-            pdf.set_text_color(217, 119, 6)
-        pdf.set_font("Helvetica", "B", 8)
-        pdf.cell(19, 6, st, border=1, align="C")
-        pdf.set_text_color(51, 65, 85)
-        pdf.set_font("Helvetica", "", 7.5)
-        pdf.cell(0, 6, clean(note), border=1, new_x="LMARGIN", new_y="NEXT")
+            pdf.paragraph(line.removeprefix("- "), size=9.5)
 
-    pdf.section("5. Security Findings & Free-Tier Deployment Limitations")
-    pdf.multi_cell(
-        0,
-        5.5,
-        clean(
-            "- npm audit flagged 12 advisories (4 moderate, 6 high, 2 critical) across transitive dependencies (vitest/tinypool, "
-            "next/postcss, prisma/@prisma/config, zod v3->v4, bullmq/semver). Logged honestly in SECURITY_FINDINGS.md.\n"
-            "- Cloud hosting quotas are partially consumed by prior projects (WorkSphere–PeopleCore). No paid subscriptions were "
-            "activated and no fake public URLs are claimed. Production Redis TLS and managed backup slots require separate quota approval."
-        ),
-    )
+    pdf.add_page()
+    pdf.section_title("Public deployment and evidence")
+    for name, path in [
+        ("Frontend and read-only evaluator", "/"),
+        ("Express API readiness", "/api/v1/ready"),
+        ("Swagger UI", "/api/docs/index.html"),
+        ("Finance FastAPI", "/services/finance/health"),
+        ("Business intelligence FastAPI", "/services/bi/health"),
+    ]:
+        url = f"{PUBLIC_ORIGIN}{path}"
+        pdf.paragraph(name, bold=True)
+        pdf.set_font("Helvetica", "", 9)
+        pdf.set_text_color(14, 95, 99)
+        pdf.cell(0, 5, url, link=url, new_x="LMARGIN", new_y="NEXT")
+        pdf.ln(2)
+    pdf.paragraph("Hosting cost: INR 0. EnterpriseX uses one Render Free compute instance and a separate Neon Free PostgreSQL database with TLS. Existing Redis free slots were occupied, so PostgreSQL handles the durable outbox. Free compute can sleep and shares workspace quotas.")
+    pdf.paragraph("Independent review remains open. The protected main branch requires an approving review and passing hosted checks.", bold=True)
 
-    # SCREENSHOT PAGES
-    shots = [
-        ("01_landing.png", "Public Landing Page & Architecture Preview"),
-        ("02_procurement.png", "Procurement Officer Workspace (P2P & Bounded PR Agent)"),
-        ("03_warehouse.png", "Warehouse Operator Workspace (WAC Valuation & Ledger)"),
-        ("04_sales.png", "Sales User Workspace (Order-to-Cash & Reservations)"),
-        ("05_finance.png", "Finance Officer Workspace (Double-Entry GL & Reports)"),
-        ("06_manager.png", "Department Manager Workspace (Approvals & Budget BI)"),
-        ("07_admin.png", "ERP Administrator Workspace (Governance & AI Kill Switch)"),
-        ("08_ai_assistant.png", "Contextual AI ERP Assistant (Hinglish + RBAC RAG)"),
-        ("09_mobile.png", "Responsive Mobile Interface (390x844)"),
-    ]
-
-    available = [(f, label) for f, label in shots if (SHOTS / f).exists()]
-    for i in range(0, len(available), 2):
+    rows = assessment_rows()
+    if len(rows) != 15:
+        raise ValueError("The evidence report must contain all 15 handbook assessments")
+    for offset in range(0, len(rows), 6):
         pdf.add_page()
-        pdf.section(f"6. Verified Live Application Screenshots ({i+1}–{min(i+2, len(available))})")
-        y_pos = pdf.get_y() + 2
-        for fname, label in available[i : i + 2]:
-            pdf.set_xy(10, y_pos)
-            pdf.set_font("Helvetica", "B", 9.5)
-            pdf.set_text_color(15, 23, 42)
-            pdf.cell(0, 6, clean(label), new_x="LMARGIN", new_y="NEXT")
-            img_path = str(SHOTS / fname)
-            if "mobile" in fname:
-                pdf.image(img_path, x=72, y=y_pos + 7, h=110)
-            else:
-                pdf.image(img_path, x=14, y=y_pos + 7, w=182)
-            y_pos += 120
+        pdf.section_title(f"Handbook assessments {offset + 1:02d}-{min(offset + 6, len(rows)):02d}")
+        for code, name, status, details in rows[offset:offset + 6]:
+            pdf.paragraph(f"{code.strip()}  {name.strip()}  /  {status.strip()}", size=11, bold=True)
+            pdf.paragraph(details.strip(), size=9.5)
 
-    OUT_PDF.parent.mkdir(parents=True, exist_ok=True)
-    pdf.output(str(OUT_PDF))
-    print(f"Generated submission PDF: {OUT_PDF} ({OUT_PDF.stat().st_size:,} bytes)")
+    for offset in range(0, len(SHOTS), 2):
+        pdf.add_page()
+        pdf.section_title("Playwright screenshots")
+        for index, (filename, label) in enumerate(SHOTS[offset:offset + 2]):
+            y = 36 + index * 116
+            pdf.set_xy(14, y)
+            pdf.paragraph(label, bold=True)
+            image = SCREENSHOTS / filename
+            if filename == "09_mobile.png":
+                pdf.image(str(image), x=78, y=y + 9, h=122)
+            else:
+                pdf.image(str(image), x=20, y=y + 9, w=158)
+    pdf.output(TARGET)
 
 
 if __name__ == "__main__":

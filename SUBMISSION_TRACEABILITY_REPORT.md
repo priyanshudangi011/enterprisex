@@ -1,26 +1,23 @@
-# EnterpriseX — Submission Traceability Report (15 Orion LMS Assessments)
+# EnterpriseX Project 08 assessment traceability
 
-Every assessment status below is classified strictly by verified evidence: **Verified**, **Partial**, **Blocked**, or **Not Implemented**.
+This audit follows the original Orion LMS Learner Project Scope & Assessment Handbook v1.0 supplied by Priyanshu Dangi. Assessment statuses cover both the ERP and the corresponding AI and agentic extension.
 
-| # | Assessment Area | Status | Primary Evidence | Notes / Caveats |
-|---|---|---|---|---|
-| 01 | Project Isolation, Monorepo, Git & Docs | **Verified** | Desktop `EnterpriseX`, independent Git repo, isolated ports (`3080/4080/8081/8082/5438/6388`), subnet `10.208.80.0/24`, `README.md`, `ARCHITECTURE.md`, `CODEOWNERS` | Zero previous project resources modified |
-| 02 | PostgreSQL Relational Modeling & Seed | **Verified** | `packages/database/prisma/schema.prisma`, `constraints.sql`, `seed.ts` (run twice idempotently: 2 orgs, 4 WH, 30 vendors, 40 customers, 100 products) | Live PG 16 verified |
-| 03 | Auth, RBAC, ABAC, SoD & Refresh Reuse | **Verified** | `apps/api/src/routes/auth.routes.ts`, `middleware/auth.ts`, `integration.test.ts` (self-approval & admin-bypass return 403) | Rotating SHA-256 refresh tokens + CSRF |
-| 04 | Express REST API, OpenAPI & Postman | **Verified** | `apps/api/src/routes/erp.routes.ts`, `openapi.ts`, `docs/EnterpriseX_Postman_Collection.json`, Swagger UI `/api/docs` | Idempotency, Zod validation, correlation IDs |
-| 05 | Double-Entry Accounting Engine | **Verified** | `accounting.service.ts`, DB triggers `trg_journal_entry_immutable`, `trg_journal_closed_period`, `balance_diff = 0` | Educational notice clearly displayed |
-| 06 | Purchase-to-Pay (P2P) Capstone | **Verified** | `p2p.service.ts`, live `integration.test.ts` (concurrent GR, dup invoice, idempotent payment, rollback, closed period, SoD) | All core P2P invariants proven against PG 16 |
-| 07 | Order-to-Cash & WAC Inventory | **Verified** | `o2c.service.ts`, `chk_inv_reserved_lte_onhand`, anti-oversell test passed | WAC consistent across TS, SQL, and Python |
-| 08 | Python Decimal Finance Engine & CLI | **Verified** | `services/finance-engine/`, 6/6 pytest passed, CLI benchmark `102,299.7 ops/sec`, CSV formula-injection guard | Authenticated `X-Service-Token` |
-| 09 | FastAPI Business Intelligence Analytics | **Verified** | `services/business-intelligence/app/analytics.py`, documented KPI formulas, AP/AR aging, supplier scorecards | Live `/ready` confirmed `biAiService: ok` |
-| 10 | AI ERP Assistant (EN / HI / Hinglish) | **Verified** | `ai_assistant.py`, `AiAssistantDrawer.tsx`, `SafeMarkdown.tsx`, citations, feedback | Clearly labelled deterministic mock default |
-| 11 | Persistent RBAC-Scoped RAG | **Verified** | `KnowledgeDocument/Chunk/Embedding`, `rag.py`, cross-tenant/revoked/injection tests passed | Pre-retrieval auth filtering enforced |
-| 12 | Stateful Bounded PR Agent (MCP) | **Verified** | `agent.py`, 7 exact MCP schemas, `AgentRun/Checkpoint/ToolExecution`, HITL pause | Zero autonomous approval / SQL / shell |
-| 13 | Background Jobs, Outbox & Webhooks | **Verified** | `apps/api/src/worker.ts`, `queue.ts` (BullMQ + PG outbox fallback), HMAC-SHA256 webhook verification | Dead-letter & admin replay supported |
-| 14 | Docker, CI/CD & Free Cloud Deployment | **Partial** | `docker-compose.yml`, non-root Dockerfiles, `.github/workflows/ci.yml`, live Docker PG+Redis verified | **Free cloud deployment pending**: prior projects consume free quotas; no paid tier used |
-| 15 | Testing, Backup/Restore, Security & PDF | **Partial** | 27/27 automated tests, isolated restore verified, Playwright screenshots, `docs/EnterpriseX_Submission_Priyanshu_Dangi.pdf` | `npm audit` reports 12 advisories (dev/transitive/major upgrades) tracked in `SECURITY_FINDINGS.md` |
+| # | Handbook assessment | Status | Evidence and remaining work |
+|---|---|---|---|
+| 01 | ERP frontend architecture | Partial | Six dashboards and role logins passed desktop and mobile Playwright. Purchase workflow passed. The assistant supports citations, feedback and request cancellation. Progressive replies, persistent history UI, and broader browser failure paths remain. |
+| 02 | ERP backend architecture | Partial | Versioned Express API, modular service code, correlation IDs, configurable model, bounded timeout and deterministic fallback. Domain route separation, provider retries and complete typed contracts remain. |
+| 03 | ERP database design | Partial | Baseline and integrity migrations applied to empty PG16. Second deploy had no pending migrations. Synthetic seed ran twice. Document/chunk/embedding storage and scoped retrieval exist. Resumable ingestion, retention, source-change reindexing and legacy migration review remain. |
+| 04 | ERP authorization | Partial | Tenant checks, module permissions, separation of duties and pre-retrieval role and department filters. Complete branch, warehouse and department policies across all business routes and full privacy regression coverage remain. |
+| 05 | Python finance processing | Partial | Decimal journal, tax, matching, costing and import validation passed the finance suite. The AI knowledge pipeline needs resumable batch ingestion, deduplication and recovery evidence. |
+| 06 | FastAPI business reporting | Partial | Separate finance and BI services, service authentication, KPI calculations, scoped retrieval and a passing provider outage test. Query performance evidence, typed analytics response models and usage instrumentation remain. |
+| 07 | Cross-module workflow engine | Partial | Live PostgreSQL P2P approval, receipt, matching, ledger balance, duplicate prevention, rollback and payment replay. Agent proposes and checkpoints, and records a failed run without a proposal during an outage. Cross-module post-commit compensation and durable approved agent continuation remain. |
+| 08 | ERP integrations | Partial | Sandbox email and payments, signed webhooks and CSV workflows. Tool schemas and deterministic tool traces exist. Full document storage, vendor API mock, approval-driven MCP writes and their recovery contracts remain. |
+| 09 | Docker ERP infrastructure | Partial | Hosted builds passed for four service Dockerfiles. Compose defines dedicated networks, persistent stores and health checks. Staging evidence and full resource and embedding configuration remain. |
+| 10 | Git and domain governance | Blocked | Draft [PR #1](https://github.com/priyanshudangi011/enterprisex/pull/1), CODEOWNERS and a migration review procedure exist. GitHub listed only the owner as collaborator. Independent approval and a reviewed release tag remain. |
+| 11 | ERP CI/CD | Partial | [Hosted run 50475986402](https://github.com/priyanshudangi011/enterprisex/actions/runs/50475986402) passed Python evaluations, Node builds, checks, fresh migrations, npm audit and Docker builds. A complete deployment job and release gates with evaluation artifacts remain. |
+| 12 | ERP end-to-end testing | Partial | Local and public browser cases covered desktop/mobile roles and purchase-to-pay. Public browser cases also covered order-to-cash. API/database tests covered compensation, journal constraints and payment replay. End-to-end post-commit P2P compensation and AI quality metrics remain. |
+| 13 | ERP API documentation | Partial | OpenAPI 3.1, Swagger, Postman, domain transition guides and machine-readable agent tool schema. Complete route parity, tool error contracts, versioning rationale and data retention documentation remain. |
+| 14 | ERP deployment | Partial | Public HTTPS demo on Render Free and a dedicated TLS Neon Free PostgreSQL database. Both available Redis free allowances were occupied, so the demo verified the PostgreSQL outbox. Production monitoring and scheduled off-site backup evidence remain. |
+| 15 | ERP incident simulation | Partial | Tests reproduced duplicate invoices, oversell rejection, failed receipt rollback, closed period rejection and provider outage. Encrypted restore matched the logical database digest. Full cross-module compensation and production observability exercises remain. |
 
-## Honest Note on Cloud Deployment & Reviews
-- No paid subscriptions were activated.
-- No peer review approvals or production public deployment URLs are fabricated.
-- Pull request templates, `CODEOWNERS`, and CI workflows are configured and ready for independent review.
+See [test evidence](TEST_RESULTS.md), [security](SECURITY_FINDINGS.md), [incidents](INCIDENT_REPORTS.md), [backups](BACKUP_RESTORE.md), and [deployment](DEPLOYMENT.md).

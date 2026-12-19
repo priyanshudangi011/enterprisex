@@ -1,43 +1,30 @@
-# EnterpriseX — Actual Automated Test & Verification Results
+# EnterpriseX verified results
 
-> All results below are exact outputs executed in this workspace on **2026-12-19**. No results are fabricated or estimated.
+## Core suites
 
-## 1. Automated Test Summary
+31 core automated tests passed across shared utilities (4), Express unit and contract checks (7), Next.js utilities (2), PostgreSQL integration (7), Python Finance (6), and Python BI, AI and golden evaluations (5). All used synthetic records.
 
-| Workspace / Suite | Framework | Result | Key Verifications |
-|---|---|---|---|
-| `packages/shared` | Vitest 3.2.7 | **4 / 4 PASSED** | BigInt exact money, balanced journal check, WAC formula, ERP_ADMIN SoD guard |
-| `apps/api` unit | Vitest + Supertest | **6 / 6 PASSED** | `/api/v1/health`, correlation ID, OpenAPI 3.1, auth guard, HMAC webhook, CSV formula neutralization |
-| `apps/api` PostgreSQL integration | Vitest + Supertest + PG 16 | **5 / 5 PASSED** | Full P2P flow, concurrent receipt idempotency (`FOR UPDATE`), duplicate invoice 409, payment idempotency, injected rollback, balanced journals, closed-period DB trigger, cross-tenant isolation, O2C oversell block |
-| `apps/web` unit | Vitest 3.2.7 | **2 / 2 PASSED** | INR formatting & 6-role workspace routing |
-| `services/finance-engine` | pytest 8.4.2 + TestClient | **6 / 6 PASSED** | Decimal journal validation, tax exclusive/inclusive, 3-way match modes, WAC + oversell guard, CSV duplicate/malformed/formula-injection, FastAPI endpoints |
-| `services/finance-engine` CLI benchmark | Python 3.11 | **102,299.7 ops/s** | 2,000 journal validations in `0.0196s` |
-| `services/business-intelligence` + AI Golden Evals | pytest 8.4.2 + TestClient | **4 / 4 PASSED** | Analytics KPIs/aging/scorecard, cross-tenant & revoked RAG filter, prompt-injection stripping, 7-tool MCP allowlist, HITL pause, golden dataset (`0` critical auth failures, `0` unsafe tool failures) |
+PostgreSQL tests verified concurrent receipt, duplicate invoice prevention, exact ledger balance, rollback, tenant isolation, and closed-period rejection. Sales tests verified a repeatable reservation, partial shipments at weighted-average cost, and one receivable and payment under concurrent retries. Two concurrent journal reversal requests created one compensating journal with exact swapped debit and credit lines.
 
-**Total Automated Tests Executed & Passed: 27 / 27**
+The local finance benchmark completed 2,000 validations in 0.0229 seconds (87,401.9 validations/second on this host).
 
-## 2. Database Push, Triggers & Idempotent Seed Evidence
-- Schema pushed cleanly to isolated PostgreSQL 16 (`127.0.0.1:5438`, Docker network `10.208.80.0/24`).
-- `packages/database/prisma/constraints.sql` executed cleanly (all `CHECK` constraints + 3 immutability/period triggers active).
-- `npm run db:seed` executed **twice consecutively** with exit code `0` (idempotent).
-- **Real bug caught & fixed by live testing:** Initial trigger check blocked `journalEntry.create({ status: 'POSTED', lines: { create: [...] } })` because Prisma inserts header before lines; refactored both `seed.ts` and `accounting.service.ts` to insert `DRAFT` → attach lines → transition to `POSTED`.
-- **Real concurrency improvement caught by live testing:** Moved `idempotencyKey` lookup *after* `SELECT ... FOR UPDATE` PO lock so concurrent duplicate receipts replay cleanly with `replayed: true` and `grCount === 1`.
+## Migrations and recovery
 
-## 3. Build & Typecheck Verification
-- `npm run build:shared` → Exit 0
-- `npm run db:generate` (Prisma v6.19.3) → Exit 0 (`386ms`)
-- `npm run build:api` → Exit 0
-- `npm run typecheck --workspace=@enterprisex/web` → Exit 0
-- `npm run build:web` (Next.js 15.5.31) → Exit 0 (all 11 routes compiled cleanly)
+The two baseline migrations applied to an empty PostgreSQL 16 database. A second deploy had no pending work. Both synthetic seed runs passed. The later tenant-scoped payment migration passed locally and in the fresh hosted CI provision. The encrypted archive rejected a wrong key and restored to an empty database with an exact normalized logical checksum.
 
-## 4. Backup & Isolated Restore Verification
-- Backup file created via `scripts/backup.ps1` (`enterprisex_20261219T094331Z.sql`, SHA-256: `848DC7983D393DC6B2A610F6A1DB30445EF2CBC8528C9EC22E0B6B78EF81A2A7`).
-- Restored cleanly into isolated DB `enterprisex_restore_verify`:
-  - `vendors`: **30**
-  - `customers`: **40**
-  - `products`: **100**
-  - `journals`: **15**
-  - `balance_diff` (`totalDebit <> totalCredit`): **0**
+With Redis omitted, the local worker was killed while its sandbox notification transaction was open. The event remained PENDING with zero attempts. Two replacement workers processed it once. The hosted outbox also published one event with one attempt and one sandbox delivery.
 
-## 5. Dependency Security Audit (`npm audit --audit-level=high`)
-- Reported **12 advisories** (`4 moderate`, `6 high`, `2 critical`) in transitive packages (`vitest/tinypool`, `next/postcss`, `prisma/@prisma/config`, `effect`, `deepmerge-ts`, `zod`, `bullmq/semver`). Full details tracked in `SECURITY_FINDINGS.md`.
+## Browser and hosted evidence
+
+16 local Playwright cases passed. On the final deployed release, Playwright passed all 18 cases in 2.8 minutes, covering the landing page, all six role dashboards, purchase-to-pay and order-to-cash on desktop Chromium and a Pixel 5 viewport. The browser drove available UI actions and used authenticated API calls for the remaining steps. Nine public screenshots passed. The purchase form now waits for required reference data, correcting the race found in the first public run.
+
+The frontend, Express health, Swagger, both FastAPI health and docs endpoints returned HTTP 200. Two authenticated requests verified a balanced Finance validation and a BI calculation. Neon reports all three versioned migrations applied.
+
+Hosted CI passed all three jobs on the hardening branch. The original run failed during Python test collection. Using the Python module entry point corrected the Linux import path.
+
+- https://github.com/priyanshudangi011/enterprisex/actions/runs/50478546132
+- https://github.com/priyanshudangi011/enterprisex/pull/1
+
+## Security audits
+
+The full npm audit and pip-audit reported zero known vulnerabilities after remediation. See SECURITY_FINDINGS.md for advisory scope and open risks.

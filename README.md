@@ -9,7 +9,7 @@
 ```
 EnterpriseX/
 ├── apps/
-│   ├── web/                       # Next.js 15 App Router, React 19, Tailwind, Recharts (Port 3080)
+│   ├── web/                       # Next.js 16 App Router, React 19, Tailwind, Recharts (Port 3080)
 │   └── api/                       # Express.js TypeScript ERP API + Worker + OpenAPI (Port 4080)
 ├── packages/
 │   ├── shared/                    # Zod schemas, BigInt exact money helpers, RBAC permissions
@@ -36,6 +36,8 @@ EnterpriseX/
 
 ## Local Quickstart (Docker Compose)
 
+Use Node 22.12+ in the 22.x series, Node 24.x or Node 26+, npm 10+, and Docker Compose. New databases use versioned Prisma migrations. Review [the baseline procedure](docs/MIGRATION_REVIEW.md) before migrating any existing database created with schema push.
+
 ```bash
 cp .env.example .env
 docker compose up -d --build
@@ -49,6 +51,8 @@ Services start on isolated Project 08 ports:
 - Python BI & AI Service: http://localhost:8082/health
 - PostgreSQL 16: `localhost:5438`
 - Redis 7: `localhost:6388`
+
+The public synthetic demo uses the Render Free web service with Neon PostgreSQL and a durable PostgreSQL outbox. [Deployment and HTTPS endpoints](DEPLOYMENT.md)
 
 ## Documentation Index
 
