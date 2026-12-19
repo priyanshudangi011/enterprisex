@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type APIResponse, type Page } from '@playwright/test';
 
 const PW = process.env.SEED_DEFAULT_PASSWORD || 'EnterpriseX!2026';
 const apiBase = process.env.E2E_API_BASE_URL || 'http://localhost:4080/api/v1';
@@ -15,6 +15,17 @@ function posted(page: Page, path: string) {
   return page.waitForResponse((response) =>
     new URL(response.url()).pathname === `/api/v1${path}` && response.request().method() === 'POST',
   );
+}
+
+async function browserAuth(page: Page) {
+  const token = await page.evaluate(() => sessionStorage.getItem('ex_access_token'));
+  expect(token).toBeTruthy();
+  return { Authorization: `Bearer ${token}` };
+}
+
+async function responseData(response: Pick<APIResponse, 'status' | 'text' | 'json'>, status: number) {
+  expect(response.status(), await response.text()).toBe(status);
+  return (await response.json()).data;
 }
 
 test.describe('EnterpriseX Six-Role & Public E2E', () => {
@@ -84,9 +95,7 @@ test('purchase order, independent approval, receipt, invoice match and sandbox p
     const { data: receiptResult } = await receiptResponse.json();
 
     await signIn(finance, 'finance@meridian.example.com', 'finance');
-    const token = await finance.evaluate(() => sessionStorage.getItem('ex_access_token'));
-    expect(token).toBeTruthy();
-    const authorization = { Authorization: `Bearer ${token}` };
+    const authorization = await browserAuth(finance);
     const invoice = await finance.request.post(`${apiBase}/vendor-invoices`, {
       headers: authorization,
       data: {
@@ -111,5 +120,61 @@ test('purchase order, independent approval, receipt, invoice match and sandbox p
     expect((await first.json()).data.payment.id).toBe((await second.json()).data.payment.id);
   } finally {
     await Promise.all([procurement, manager, warehouse, finance].map((page) => page.close()));
+  }
+});
+
+test('reserves, ships and invoices a sales order then reconciles sandbox cash', async ({ browser }, testInfo) => {
+  test.skip(process.env.E2E_WRITE_WORKFLOWS !== 'true', 'Requires a seeded synthetic database and write authorization');
+  test.setTimeout(90_000);
+  const sales = await browser.newPage(testInfo.project.use);
+  const warehouse = await browser.newPage(testInfo.project.use);
+  const finance = await browser.newPage(testInfo.project.use);
+  try {
+    await signIn(sales, 'sales@meridian.example.com', 'sales');
+    const salesHeaders = await browserAuth(sales);
+    const [context, customers, stock] = await Promise.all([
+      responseData(await sales.request.get(`${apiBase}/org/context`, { headers: salesHeaders }), 200),
+      responseData(await sales.request.get(`${apiBase}/customers?pageSize=5`, { headers: salesHeaders }), 200),
+      responseData(await sales.request.get(`${apiBase}/inventory/balances`, { headers: salesHeaders }), 200),
+    ]);
+    const available = stock.find((item: { quantityOnHand: string; quantityReserved: string; avgUnitCost: string }) =>
+      Number(item.quantityOnHand) - Number(item.quantityReserved) >= 1 && Number(item.avgUnitCost) > 0,
+    );
+    const depot = context.warehouses.find((item: { id: string }) => item.id === available.warehouse.id);
+    const order = await responseData(await sales.request.post(`${apiBase}/sales-orders`, {
+      headers: salesHeaders,
+      data: { customerId: customers[0].id, branchId: depot.branchId, warehouseId: depot.id,
+        lines: [{ productId: available.product.id, quantity: '1', unitPrice: '1000', taxRatePercent: '18' }] },
+    }), 201);
+    await sales.reload();
+    const row = sales.getByRole('row').filter({ hasText: order.number });
+    const reserved = posted(sales, `/sales-orders/${order.id}/reserve`);
+    await row.getByRole('button', { name: 'Reserve Stock' }).click();
+    expect((await reserved).status()).toBe(200);
+
+    await signIn(warehouse, 'warehouse@meridian.example.com', 'warehouse');
+    const ship = await responseData(await warehouse.request.post(`${apiBase}/shipments`, {
+      headers: await browserAuth(warehouse),
+      data: { salesOrderId: order.id, lines: [{ salesOrderLineId: order.lines[0].id, quantityShipped: '1' }] },
+    }), 201);
+    expect(ship.journal.totalDebit).toBe(ship.journal.totalCredit);
+
+    const billed = posted(sales, `/customer-invoices/from-so/${order.id}`);
+    await row.getByRole('button', { name: 'Create Invoice' }).click();
+    const bill = await responseData(await billed, 201);
+    expect(bill.journal.totalDebit).toBe(bill.journal.totalCredit);
+
+    await signIn(finance, 'finance@meridian.example.com', 'finance');
+    const financeHeaders = await browserAuth(finance);
+    const payment = await responseData(await finance.request.post(`${apiBase}/payments`, {
+      headers: { ...financeHeaders, 'Idempotency-Key': `e2e-receive-${order.id}` },
+      data: { direction: 'INBOUND', customerInvoiceId: bill.invoice.id, amount: '1180.00', method: 'SANDBOX_BANK_TRANSFER' },
+    }), 201);
+    expect(payment.journal.totalDebit).toBe(payment.journal.totalCredit);
+    expect(payment.payment.isSandbox).toBe(true);
+    const reports = await responseData(await finance.request.get(`${apiBase}/accounting/reports`, { headers: financeHeaders }), 200);
+    expect(reports.trialBalance.balanced).toBe(true);
+  } finally {
+    await Promise.all([sales, warehouse, finance].map((page) => page.close()));
   }
 });

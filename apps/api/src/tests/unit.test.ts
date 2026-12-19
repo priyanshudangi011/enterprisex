@@ -23,6 +23,13 @@ describe('EnterpriseX API unit tests', () => {
     expect(res.body.paths['/accounting/journals']).toBeTruthy();
   });
 
+  it('serves Swagger through a stable URL with relative assets', async () => {
+    const entry = await request(app).get('/api/docs').redirects(1);
+    expect(entry.status).toBe(200);
+    expect(entry.text).toContain('swagger-ui.css');
+    expect((await request(app).get('/api/docs/swagger-ui.css')).status).toBe(200);
+  });
+
   it('rejects unauthenticated requests to protected routes', async () => {
     const res = await request(app).get('/api/v1/dashboard/summary');
     expect(res.status).toBe(401);

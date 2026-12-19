@@ -46,14 +46,15 @@ try {
   await prisma.$disconnect();
 }
 
-function pythonService(directory, port) {
-  return spawn('/opt/venv/bin/python', ['-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', String(port)],
+function pythonService(directory, port, publicPrefix) {
+  return spawn('/opt/venv/bin/python', ['-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', String(port),
+    '--root-path', publicPrefix],
     { cwd: directory, env, stdio: 'inherit' });
 }
 
 const children = [
-  pythonService('services/finance-engine', 8081),
-  pythonService('services/business-intelligence', 8082),
+  pythonService('services/finance-engine', 8081, '/services/finance'),
+  pythonService('services/business-intelligence', 8082, '/services/bi'),
   spawn('node', ['apps/api/dist/server.js'], { env, stdio: 'inherit' }),
   spawn('node', ['apps/api/dist/worker.js'], { env, stdio: 'inherit' }),
   spawn('node', ['frontend/apps/web/server.js'], {
