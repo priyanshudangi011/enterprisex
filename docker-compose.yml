@@ -1,0 +1,188 @@
+name: enterprisex
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: enterprisex-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-enterprisex}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-enterprisex_dev_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-enterprisex_db}
+    ports:
+      - "${POSTGRES_PORT:-5438}:5432"
+    volumes:
+      - enterprisex_pg_data:/var/lib/postgresql/data
+      - ./packages/database/prisma/constraints.sql:/opt/constraints.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-enterprisex} -d ${POSTGRES_DB:-enterprisex_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - enterprisex_net
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  redis:
+    image: redis:7-alpine
+    container_name: enterprisex-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6388}:6379"
+    volumes:
+      - enterprisex_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - enterprisex_net
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  migrate-seed:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.api
+    container_name: enterprisex-migrate-seed
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-enterprisex}:${POSTGRES_PASSWORD:-enterprisex_dev_change_me}@postgres:5432/${POSTGRES_DB:-enterprisex_db}?schema=public
+    command: >
+      sh -c "npx --workspace=@enterprisex/database prisma db push --skip-generate
+      && npx --workspace=@enterprisex/database prisma db execute --file /app/packages/database/prisma/constraints.sql --schema /app/packages/database/prisma/schema.prisma
+      && npx --workspace=@enterprisex/database tsx prisma/seed.ts"
+    networks:
+      - enterprisex_net
+    restart: "no"
+
+  finance-engine:
+    build:
+      context: ./services/finance-engine
+      dockerfile: ../../infra/docker/Dockerfile.finance
+    container_name: enterprisex-finance-engine
+    restart: unless-stopped
+    environment:
+      SERVICE_AUTH_SECRET: ${SERVICE_AUTH_SECRET:-change_me_internal_service_secret_min_32_chars_0004}
+      REQUIRE_SERVICE_AUTH: "true"
+    ports:
+      - "${FINANCE_ENGINE_PORT:-8081}:8081"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - enterprisex_net
+
+  business-intelligence:
+    build:
+      context: ./services/business-intelligence
+      dockerfile: ../../infra/docker/Dockerfile.bi
+    container_name: enterprisex-bi-ai
+    restart: unless-stopped
+    environment:
+      SERVICE_AUTH_SECRET: ${SERVICE_AUTH_SECRET:-change_me_internal_service_secret_min_32_chars_0004}
+      REQUIRE_SERVICE_AUTH: "true"
+      AI_PROVIDER: ${AI_PROVIDER:-mock}
+      AI_MODEL: ${AI_MODEL:-enterprisex-deterministic-mock-v1}
+    ports:
+      - "${BI_AI_SERVICE_PORT:-8082}:8082"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8082/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - enterprisex_net
+
+  api:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.api
+    container_name: enterprisex-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate-seed:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      API_PORT: 4080
+      DATABASE_URL: postgresql://${POSTGRES_USER:-enterprisex}:${POSTGRES_PASSWORD:-enterprisex_dev_change_me}@postgres:5432/${POSTGRES_DB:-enterprisex_db}?schema=public
+      REDIS_URL: redis://redis:6379
+      CORS_ORIGINS: http://localhost:3080
+      FINANCE_ENGINE_URL: http://finance-engine:8081
+      BI_AI_SERVICE_URL: http://business-intelligence:8082
+      SERVICE_AUTH_SECRET: ${SERVICE_AUTH_SECRET:-change_me_internal_service_secret_min_32_chars_0004}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-change_me_access_secret_min_32_characters_long_0001}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-change_me_refresh_secret_min_32_characters_long_0002}
+      COOKIE_SECURE: "false"
+    ports:
+      - "${API_PORT:-4080}:4080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4080/api/v1/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - enterprisex_net
+
+  worker:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.api
+    container_name: enterprisex-worker
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate-seed:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-enterprisex}:${POSTGRES_PASSWORD:-enterprisex_dev_change_me}@postgres:5432/${POSTGRES_DB:-enterprisex_db}?schema=public
+      REDIS_URL: redis://redis:6379
+    command: ["node", "apps/api/dist/worker.js"]
+    networks:
+      - enterprisex_net
+
+  web:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.web
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:4080/api/v1
+    container_name: enterprisex-web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${WEB_PORT:-3080}:3080"
+    networks:
+      - enterprisex_net
+
+volumes:
+  enterprisex_pg_data:
+  enterprisex_redis_data:
+
+networks:
+  enterprisex_net:
+    name: enterprisex_net
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.208.80.0/24

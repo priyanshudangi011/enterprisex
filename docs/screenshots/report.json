@@ -1,0 +1,38 @@
+[
+  {
+    "name": "landing-page",
+    "status": "PASS"
+  },
+  {
+    "name": "02_procurement.png",
+    "status": "PASS"
+  },
+  {
+    "name": "03_warehouse.png",
+    "status": "PASS"
+  },
+  {
+    "name": "04_sales.png",
+    "status": "PASS"
+  },
+  {
+    "name": "05_finance.png",
+    "status": "PASS"
+  },
+  {
+    "name": "06_manager.png",
+    "status": "PASS"
+  },
+  {
+    "name": "07_admin.png",
+    "status": "PASS"
+  },
+  {
+    "name": "08_ai_assistant.png",
+    "status": "PASS"
+  },
+  {
+    "name": "09_mobile.png",
+    "status": "PASS"
+  }
+]

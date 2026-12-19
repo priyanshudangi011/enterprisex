@@ -1,0 +1,9 @@
+# EnterpriseX CODEOWNERS
+* @priyanshudangi011
+/packages/database/ @priyanshudangi011
+/apps/api/src/modules/accounting/ @priyanshudangi011
+/apps/api/src/modules/procurement/ @priyanshudangi011
+/apps/api/src/modules/auth/ @priyanshudangi011
+/services/finance-engine/ @priyanshudangi011
+/services/business-intelligence/ @priyanshudangi011
+/.github/ @priyanshudangi011

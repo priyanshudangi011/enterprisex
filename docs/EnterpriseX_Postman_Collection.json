@@ -1,0 +1,70 @@
+{
+  "info": {
+    "name": "EnterpriseX ERP API (v1)",
+    "description": "Postman collection for EnterpriseX — Integrated Finance, Procurement, Inventory & Sales ERP (Synthetic Data Only).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:4080/api/v1" },
+    { "key": "accessToken", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "request": { "method": "GET", "url": "{{baseUrl}}/health" }
+    },
+    {
+      "name": "Auth - Login (Evaluator)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"email\": \"evaluator@meridian.example.com\",\n  \"password\": \"ChangeMe_Eval2026!\"\n}" },
+        "url": "{{baseUrl}}/auth/login"
+      }
+    },
+    {
+      "name": "Dashboard Summary",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+        "url": "{{baseUrl}}/dashboard/summary"
+      }
+    },
+    {
+      "name": "Procurement - List Purchase Orders",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+        "url": "{{baseUrl}}/purchase-orders"
+      }
+    },
+    {
+      "name": "Warehouse - Inventory Balances",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+        "url": "{{baseUrl}}/inventory/balances"
+      }
+    },
+    {
+      "name": "Finance - Financial Reports (TB, P&L, BS)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+        "url": "{{baseUrl}}/accounting/reports"
+      }
+    },
+    {
+      "name": "AI - Chat Assistant (Hinglish)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": { "mode": "raw", "raw": "{\n  \"message\": \"Mera low stock kitna hai batao?\",\n  \"language\": \"auto\"\n}" },
+        "url": "{{baseUrl}}/ai/chat"
+      }
+    }
+  ]
+}

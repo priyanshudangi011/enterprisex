@@ -1,0 +1,105 @@
+name: EnterpriseX CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  python-services:
+    name: Python Finance & BI/AI + Golden Evals
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install & test finance-engine
+        working-directory: services/finance-engine
+        run: |
+          pip install -r requirements.txt
+          pytest -v
+          python -m app.cli benchmark --iterations 1000
+      - name: Install & test business-intelligence & AI golden evals
+        working-directory: services/business-intelligence
+        run: |
+          pip install -r requirements.txt
+          pytest -v
+
+  node-build-and-integration:
+    name: Typecheck, Build, Unit & PostgreSQL Integration Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: enterprisex
+          POSTGRES_PASSWORD: ci_test_password
+          POSTGRES_DB: enterprisex_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://enterprisex:ci_test_password@localhost:5432/enterprisex_ci?schema=public
+      REDIS_URL: redis://localhost:6379
+      JWT_ACCESS_SECRET: ci_access_secret_min_32_characters_long_0001
+      JWT_REFRESH_SECRET: ci_refresh_secret_min_32_characters_long_0002
+      SERVICE_AUTH_SECRET: ci_service_secret_min_32_characters_long_0004
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: npm install
+      - name: Generate Prisma client & build packages
+        run: |
+          npm run build:shared
+          npm run build:db
+          npm run build:api
+          npm run build:web
+      - name: Typecheck all workspaces
+        run: npm run typecheck
+      - name: Push schema, apply DB integrity triggers & seed
+        run: |
+          npx --workspace=@enterprisex/database prisma db push --skip-generate
+          npx --workspace=@enterprisex/database prisma db execute --file prisma/constraints.sql --schema prisma/schema.prisma
+          npm run db:seed
+      - name: Run unit tests
+        run: npm run test:unit
+      - name: Run real PostgreSQL integration & P2P capstone proofs
+        run: npm run test:integration
+      - name: Audit dependencies (high/critical report)
+        run: npm audit --audit-level=high || true
+
+  docker-build-verify:
+    name: Verify Docker Image Builds
+    runs-on: ubuntu-latest
+    needs: [python-services, node-build-and-integration]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build finance-engine image
+        run: docker build -f infra/docker/Dockerfile.finance services/finance-engine
+      - name: Build business-intelligence image
+        run: docker build -f infra/docker/Dockerfile.bi services/business-intelligence
+      - name: Build API image
+        run: docker build -f infra/docker/Dockerfile.api .
+      - name: Build Web image
+        run: docker build -f infra/docker/Dockerfile.web .

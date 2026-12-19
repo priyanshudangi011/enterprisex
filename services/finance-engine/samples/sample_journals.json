@@ -1,0 +1,8 @@
+{
+  "description": "Sample balanced synthetic journal for EnterpriseX Finance CLI",
+  "lines": [
+    { "account_code": "1300", "debit": "100000.00", "credit": "0.00" },
+    { "account_code": "1400", "debit": "18000.00", "credit": "0.00" },
+    { "account_code": "2000", "debit": "0.00", "credit": "118000.00" }
+  ]
+}

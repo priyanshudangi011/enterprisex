@@ -1,0 +1,6 @@
+invoice_number,vendor_code,amount,currency,notes
+VINV-1001,VND-001,11800.00,INR,Standard industrial valves
+VINV-1002,VND-002,23600.50,INR,Precision bearings batch
+VINV-1002,VND-002,23600.50,INR,Intentional duplicate row test
+VINV-1003,VND-003,bad-num,INR,Malformed decimal test
+VINV-1004,VND-004,5000.00,INR,=CMD|' /C calc'!A0
