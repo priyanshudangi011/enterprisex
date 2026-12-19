@@ -63,15 +63,21 @@ test('purchase order, independent approval, receipt, invoice match and sandbox p
   const warehouse = await browser.newPage(testInfo.project.use);
   const finance = await browser.newPage(testInfo.project.use);
   try {
+    const readyContext = procurement.waitForResponse((response) =>
+      new URL(response.url()).pathname === '/api/v1/org/context' && response.ok(),
+    );
     await signIn(procurement, 'procurement@meridian.example.com', 'procurement');
     await procurement.getByRole('button', { name: 'New Purchase Order' }).click();
-    await expect(procurement.getByRole('combobox').first().locator('option').first()).toBeAttached();
+    const draft = procurement.getByRole('heading', { name: 'Create Draft Purchase Order' }).locator('..');
+    await expect(draft.getByRole('combobox').first().locator('option').first()).toBeAttached();
+    await expect(draft.getByRole('combobox').nth(1).locator('option').first()).toBeAttached();
+    await readyContext;
     await procurement.getByPlaceholder('Quantity', { exact: true }).fill('2');
     await procurement.getByPlaceholder('Unit Price (INR)').fill('500');
     const created = posted(procurement, '/purchase-orders');
     await procurement.getByRole('button', { name: 'Create Draft PO' }).click();
     const orderResponse = await created;
-    expect(orderResponse.status()).toBe(201);
+    expect(orderResponse.status(), await orderResponse.text()).toBe(201);
     const { data: order } = await orderResponse.json();
 
     const submitted = posted(procurement, `/purchase-orders/${order.id}/submit`);

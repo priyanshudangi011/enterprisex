@@ -323,4 +323,32 @@ describeDb('EnterpriseX PostgreSQL Integration & Capstone Proofs', () => {
     expect(payments[0].body.data.payment.id).toBe(payments[1].body.data.payment.id);
     expect((await prisma.customerInvoice.findUniqueOrThrow({ where: { id: receivable.id } })).paidAmount.toString()).toBe('2360');
   });
+
+  it('compensates a posted manual journal exactly once without deleting history', async () => {
+    const [cash, equity] = await Promise.all(['1000', '3000'].map((code) =>
+      prisma.chartOfAccount.findFirstOrThrow({ where: { organizationId: org1Id, code } }),
+    ));
+    const financeAuth = `Bearer ${finToken}`;
+    const response = await request(app).post('/api/v1/accounting/journals').set('Authorization', financeAuth)
+      .send({
+        description: 'Synthetic compensation verification',
+        postImmediately: true,
+        lines: [{ accountId: cash.id, debit: '25.00' }, { accountId: equity.id, credit: '25.00' }],
+      });
+    expect(response.status).toBe(201);
+    const original = response.body.data;
+    const reverse = () => request(app).post(`/api/v1/accounting/journals/${original.id}/reverse`)
+      .set('Authorization', financeAuth).send({ reason: 'Compensation for synthetic posting' });
+    const attempts = await Promise.all([reverse(), reverse()]);
+    expect(attempts.map((result) => result.status).sort()).toEqual([201, 409]);
+    const originalAfter = await prisma.journalEntry.findUniqueOrThrow({ where: { id: original.id }, include: { lines: true } });
+    expect(originalAfter.status).toBe(JournalStatus.REVERSED);
+    const compensations = await prisma.journalEntry.findMany({ where: { reversalOfId: original.id }, include: { lines: true } });
+    expect(compensations).toHaveLength(1);
+    for (const line of originalAfter.lines) {
+      const correspondingLine = compensations[0].lines.find((item) => item.accountId === line.accountId);
+      expect(correspondingLine?.debit.toString()).toBe(line.credit.toString());
+      expect(correspondingLine?.credit.toString()).toBe(line.debit.toString());
+    }
+  });
 });
