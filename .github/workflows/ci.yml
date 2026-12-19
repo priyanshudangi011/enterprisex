@@ -103,3 +103,5 @@ jobs:
         run: docker build -f infra/docker/Dockerfile.api .
       - name: Build Web image
         run: docker build -f infra/docker/Dockerfile.web .
+      - name: Build consolidated zero-cost demo image
+        run: docker build -f infra/docker/Dockerfile.demo .

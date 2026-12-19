@@ -112,8 +112,15 @@ async function expireStaleReservations() {
 
   for (const r of expired) {
     await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        SELECT id FROM "InventoryBalance"
+        WHERE "organizationId" = ${r.organizationId}::uuid
+          AND "warehouseId" = ${r.warehouseId}::uuid AND "productId" = ${r.productId}::uuid
+        FOR UPDATE
+      `;
+      const current = await tx.stockReservation.findUniqueOrThrow({ where: { id: r.id } });
       const updated = await tx.stockReservation.updateMany({
-        where: { id: r.id, status: ReservationStatus.ACTIVE },
+        where: { id: r.id, status: ReservationStatus.ACTIVE, expiresAt: { lte: new Date() } },
         data: { status: ReservationStatus.EXPIRED },
       });
       if (updated.count === 0) return;
@@ -123,9 +130,9 @@ async function expireStaleReservations() {
           organizationId: r.organizationId,
           warehouseId: r.warehouseId,
           productId: r.productId,
-          quantityReserved: { gte: r.quantity },
+          quantityReserved: { gte: current.quantity },
         },
-        data: { quantityReserved: { decrement: r.quantity } },
+        data: { quantityReserved: { decrement: current.quantity } },
       });
       if (balance.count !== 1) throw new Error('Reservation balance needs reconciliation');
     });

@@ -871,7 +871,7 @@ erpRouter.post(
   requirePermission('customer_invoice:write'),
   asyncHandler(async (req, res) => {
     const result = await createCustomerInvoiceFromSO(req.auth!.organizationId, String(req.params.salesOrderId), req.auth!.userId, req.auth!.role);
-    res.status(201).json({ success: true, data: result });
+    res.status(result.replayed ? 200 : 201).json({ success: true, data: result });
   })
 );
 

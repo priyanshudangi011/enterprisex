@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Prisma, prisma, DocumentStatus, MatchStatus, StockMovementType, PaymentDirection, ApprovalStatus } from '@enterprisex/database';
 import {
   ERROR_CODES,
@@ -551,9 +552,33 @@ export async function recordSandboxPayment(
   }
 ) {
   return prisma.$transaction(async (tx) => {
+    const amount = formatScaledDecimal(parseDecimalToScaled(input.amount, 2), 2);
+    const fingerprint = createHash('sha256').update(JSON.stringify([
+      actorId, input.direction, input.vendorId, input.customerId, input.vendorInvoiceId, input.customerInvoiceId,
+      amount, input.currencyCode ?? 'INR', input.method, input.reference, input.notes,
+    ])).digest('hex');
     if (input.idempotencyKey) {
-      const existing = await tx.payment.findUnique({ where: { idempotencyKey: input.idempotencyKey }, include: { allocations: true } });
-      if (existing) return { payment: existing, replayed: true };
+      const lockKey = `payment:${organizationId}:${input.idempotencyKey}`;
+      await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
+      const existing = await tx.payment.findUnique({
+        where: { organizationId_idempotencyKey: { organizationId, idempotencyKey: input.idempotencyKey } },
+        include: { allocations: true },
+      });
+      if (existing) {
+        const legacyMatches = existing.recordedById === actorId
+          && existing.direction === input.direction && existing.amount.eq(amount)
+          && existing.method === input.method && existing.currencyCode === (input.currencyCode ?? 'INR')
+          && (input.vendorInvoiceId ?? null) === (existing.allocations[0]?.vendorInvoiceId ?? null)
+          && (input.customerInvoiceId ?? null) === (existing.allocations[0]?.customerInvoiceId ?? null)
+          && (!input.vendorId || existing.vendorId === input.vendorId)
+          && (!input.customerId || existing.customerId === input.customerId)
+          && (!input.reference || existing.reference === input.reference)
+          && (!input.notes || existing.notes === input.notes);
+        if (existing.idempotencyFingerprint ? existing.idempotencyFingerprint !== fingerprint : !legacyMatches) {
+          throw new AppError(409, ERROR_CODES.IDEMPOTENCY_CONFLICT, 'Payment key is already associated with a different request.');
+        }
+        return { payment: existing, replayed: true };
+      }
     }
 
     const amtCents = parseDecimalToScaled(input.amount, 2);
@@ -621,6 +646,7 @@ export async function recordSandboxPayment(
         reference: input.reference ?? `SBX-${Date.now()}`,
         isSandbox: true,
         idempotencyKey: input.idempotencyKey ?? null,
+        idempotencyFingerprint: input.idempotencyKey ? fingerprint : null,
         recordedById: actorId,
         notes: input.notes ?? 'Sandbox payment — NO real money transferred.',
         allocations: {

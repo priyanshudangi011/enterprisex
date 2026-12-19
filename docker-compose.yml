@@ -127,6 +127,7 @@ services:
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-change_me_access_secret_min_32_characters_long_0001}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-change_me_refresh_secret_min_32_characters_long_0002}
       COOKIE_SECURE: "false"
+      PUBLIC_DEMO_LOGIN: "true"
     ports:
       - "${API_PORT:-4080}:4080"
     healthcheck:

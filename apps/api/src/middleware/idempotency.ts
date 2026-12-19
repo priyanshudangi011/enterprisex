@@ -11,7 +11,9 @@ export async function idempotencyMiddleware(req: Request, res: Response, next: N
   }
 
   const orgId = req.auth.organizationId;
-  const reqHash = crypto.createHash('sha256').update(JSON.stringify(req.body ?? {})).digest('hex');
+  const reqHash = crypto.createHash('sha256').update(JSON.stringify([
+    req.auth.userId, req.auth.role, req.method, req.originalUrl, req.body ?? {},
+  ])).digest('hex');
 
   const existing = await prisma.idempotencyKey.findUnique({
     where: { organizationId_key: { organizationId: orgId, key } },

@@ -7,7 +7,7 @@ export const openApiSpec = {
       'Integrated Finance, Procurement, Inventory & Sales ERP REST API (`/api/v1`). Educational system using synthetic data only — never executes real banking/payment transactions.',
   },
   servers: [
-    { url: 'http://localhost:4080/api/v1', description: 'Local development server' },
+    { url: '/api/v1', description: 'EnterpriseX API on the current origin' },
   ],
   components: {
     securitySchemes: {

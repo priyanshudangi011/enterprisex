@@ -43,14 +43,14 @@ test.describe('EnterpriseX Six-Role & Public E2E', () => {
   }
 });
 
-test('purchase order, independent approval, receipt, invoice match and sandbox payment', async ({ browser }) => {
+test('purchase order, independent approval, receipt, invoice match and sandbox payment', async ({ browser }, testInfo) => {
   test.skip(process.env.E2E_WRITE_WORKFLOWS !== 'true', 'Requires a seeded synthetic database and write authorization');
   test.setTimeout(90_000);
 
-  const procurement = await browser.newPage();
-  const manager = await browser.newPage();
-  const warehouse = await browser.newPage();
-  const finance = await browser.newPage();
+  const procurement = await browser.newPage(testInfo.project.use);
+  const manager = await browser.newPage(testInfo.project.use);
+  const warehouse = await browser.newPage(testInfo.project.use);
+  const finance = await browser.newPage(testInfo.project.use);
   try {
     await signIn(procurement, 'procurement@meridian.example.com', 'procurement');
     await procurement.getByRole('button', { name: 'New Purchase Order' }).click();
@@ -94,10 +94,10 @@ test('purchase order, independent approval, receipt, invoice match and sandbox p
         purchaseOrderId: order.id,
         goodsReceiptId: receiptResult.receipt.id,
         invoiceNumber: `E2E-${order.number}`,
-        lines: [{ productId: order.lines[0].productId, quantity: '2', unitPrice: '500', taxRatePercent: '18' }],
+        lines: [{ productId: order.lines[0].productId, description: 'Synthetic matched receipt', quantity: '2', unitPrice: '500', taxRatePercent: '18' }],
       },
     });
-    expect(invoice.status()).toBe(201);
+    expect(invoice.status(), await invoice.text()).toBe(201);
     const { data: { invoice: payable } } = await invoice.json();
     expect(payable.matchStatus).toBe('MATCHED');
     const pay = () => finance.request.post(`${apiBase}/payments`, {

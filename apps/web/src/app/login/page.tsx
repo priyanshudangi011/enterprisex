@@ -24,16 +24,16 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const handleLogin = async (e: React.FormEvent, overrideEmail?: string, overridePassword?: string) => {
+  const handleLogin = async (e: React.FormEvent, demo = false) => {
     e.preventDefault();
     setError('');
     setLoading(true);
     try {
-      const data = await apiFetch<{ accessToken: string; user: UserProfile }>('/auth/login', {
+      const data = await apiFetch<{ accessToken: string; user: UserProfile }>(demo ? '/auth/demo-login' : '/auth/login', {
         method: 'POST',
-        body: JSON.stringify({
-          email: overrideEmail ?? email,
-          password: overridePassword ?? password,
+        body: demo ? undefined : JSON.stringify({
+          email,
+          password,
         }),
       });
       setAccessToken(data.accessToken);
@@ -117,7 +117,7 @@ export default function LoginPage() {
           <button
             type="button"
             disabled={loading}
-            onClick={(e) => void handleLogin(e, 'evaluator@meridian.example.com', 'ChangeMe_Eval2026!')}
+            onClick={(e) => void handleLogin(e, true)}
             className="w-full py-2 px-3 rounded-lg border border-tealx-500/40 bg-tealx-500/10 text-tealx-300 hover:bg-tealx-500/20 text-xs font-semibold transition"
           >
             Continue as Synthetic Evaluator (Read-Only Demo)
