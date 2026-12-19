@@ -29,12 +29,13 @@ function processExit(child) {
   });
 }
 
-async function run(command, args) {
-  const code = await processExit(spawn(command, args, { env, stdio: 'inherit' }));
+async function run(command, args, commandEnv = env) {
+  const code = await processExit(spawn(command, args, { env: commandEnv, stdio: 'inherit' }));
   if (code !== 0) throw new Error('Database initialization failed');
 }
 
-await run('npm', ['run', 'db:migrate']);
+const migrationUrl = process.env.MIGRATION_DATABASE_URL || env.DATABASE_URL;
+await run('npm', ['run', 'db:migrate'], { ...env, DATABASE_URL: migrationUrl });
 const { prisma } = await import('@enterprisex/database');
 try {
   const initialized = await prisma.auditLog.findFirst({ where: {
